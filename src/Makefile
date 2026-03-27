@@ -1,7 +1,46 @@
 #CXXFLAGS=-Wall -Wextra -g -std=c++1y -I/usr/local/include/libusb-1.0
-CXXFLAGS=-Wall -Wextra -O2 -std=c++17 -I/usr/include/libusb-1.0
+CURL_CFLAGS=$(shell pkg-config --cflags libcurl 2>/dev/null)
+JSONCPP_CFLAGS=$(shell pkg-config --cflags jsoncpp 2>/dev/null)
+SQLITE_CFLAGS=$(shell pkg-config --cflags sqlite3 2>/dev/null)
+LIBUSB_CFLAGS=$(shell pkg-config --cflags libusb-1.0 2>/dev/null)
+
+CURL_LIBS=$(shell pkg-config --libs libcurl 2>/dev/null)
+JSONCPP_LIBS=$(shell pkg-config --libs jsoncpp 2>/dev/null)
+SQLITE_LIBS=$(shell pkg-config --libs sqlite3 2>/dev/null)
+LIBUSB_LIBS=$(shell pkg-config --libs libusb-1.0 2>/dev/null)
+
+UNAME_S=$(shell uname -s)
+
+ifeq ($(strip $(CURL_LIBS)),)
+CURL_LIBS=-lcurl
+endif
+
+ifeq ($(strip $(JSONCPP_LIBS)),)
+JSONCPP_LIBS=-ljsoncpp
+endif
+
+ifeq ($(strip $(SQLITE_LIBS)),)
+SQLITE_LIBS=-lsqlite3
+endif
+
+ifeq ($(strip $(LIBUSB_CFLAGS)),)
+LIBUSB_CFLAGS=-I/usr/include/libusb-1.0
+endif
+
+ifeq ($(strip $(LIBUSB_LIBS)),)
+LIBUSB_LIBS=-lusb-1.0
+endif
+
+ifeq ($(UNAME_S),Darwin)
+RT_LIBS=
+else
+RT_LIBS=-lrt
+endif
+
+CXXFLAGS=-Wall -Wextra -O2 -std=c++17 $(LIBUSB_CFLAGS) $(CURL_CFLAGS) $(JSONCPP_CFLAGS) $(SQLITE_CFLAGS)
 CXX=g++
-LDFLAGS=-lusb-1.0 -lrt
+LDFLAGS=$(LIBUSB_LIBS) $(RT_LIBS)
+ENDURAIN_LIBS=$(CURL_LIBS) $(JSONCPP_LIBS) $(SQLITE_LIBS)
 INSTALL=install
 SED=sed
 PREFIX=/usr/local
@@ -33,6 +72,12 @@ ANT_OBJS=$(ANT_SOURCES:.cpp=.o)
 USB_SOURCES=fit-sync-usb.cpp
 USB_OBJS=$(USB_SOURCES:.cpp=.o)
 
+ENDURAIN_SOURCES=Endurain.cpp
+ENDURAIN_OBJS=$(ENDURAIN_SOURCES:.cpp=.o)
+
+ENDURAIN_TEST_SOURCES=EndurainTests.cpp
+ENDURAIN_TEST_OBJS=$(ENDURAIN_TEST_SOURCES:.cpp=.o)
+
 TARGETS= fit-sync-ant			\
 	fit-sync-usb			\
 	fit-sync-epo.py 		\
@@ -46,6 +91,8 @@ TARGETS= fit-sync-ant			\
 	sync-fr945.service		\
 	mount-fr965.service		\
 	sync-fr965.service		\
+	mount-fenix7pro.service		\
+	sync-fenix7pro.service		\
 	mount-edge540.service		\
 	sync-edge540.service		\
 	mount-edge840.service		\
@@ -58,21 +105,28 @@ TARGETS= fit-sync-ant			\
 
 all : $(TARGETS)
 
+test: endurain-tests
+
 fit-sync-ant : $(COMMON_OBJS) $(ANT_OBJS)
 	@echo "Creating $@ ..."
 	@$(CXX) -o $@ $^ $(LDFLAGS)
 
-fit-sync-usb : $(COMMON_OBJS) $(USB_OBJS)
+fit-sync-usb : $(COMMON_OBJS) $(USB_OBJS) $(ENDURAIN_OBJS)
 	@echo "Creating $@ ..."
-	@$(CXX) -o $@ $^ $(LDFLAGS)
+	@$(CXX) -o $@ $^ $(LDFLAGS) $(ENDURAIN_LIBS)
+
+endurain-tests : $(ENDURAIN_OBJS) $(ENDURAIN_TEST_OBJS)
+	@echo "Creating $@ ..."
+	@$(CXX) -o $@ $^ $(ENDURAIN_LIBS)
 
 clean:
 	-rm *.o *.d
-	-rm fit-sync-ant fit-sync-usb 99-fit-sync.rules
+	-rm fit-sync-ant fit-sync-usb endurain-tests 99-fit-sync.rules
 	-rm fit-sync-setup.service fit-sync-usb.service fit-sync-epo.service
 	-rm fit-sync-ant.service
 	-rm mount-fr945.service sync-fr945.service
 	-rm mount-fr965.service sync-fr965.service
+	-rm mount-fenix7pro.service sync-fenix7pro.service
 	-rm mount-edge540.service sync-edge540.service
 	-rm mount-edge840.service sync-edge840.service
 	-rm mount-bolt.service sync-bolt.service
@@ -85,6 +139,7 @@ install: $(TARGETS)
 	mkdir --parents /media/garmin-edge || true
 	mkdir --parents /media/fr945 || tru
 	mkdir --parents /media/fr965 || true
+	mkdir --parents /media/fenix7pro || true
 	mkdir --parents /media/edge540 || true
 	mkdir --parents /media/edge840 || true
 	mkdir --parents /media/bolt || true
@@ -96,6 +151,7 @@ install: $(TARGETS)
 	$(INSTALL) -m 644 rwgps-sync-settings.json $(DESTDIR)$(ETCDIR)/
 	$(INSTALL) -m 755 mount-fr945.sh $(DESTDIR)$(BINDIR)/mount-fr945
 	$(INSTALL) -m 755 mount-fr965.sh $(DESTDIR)$(BINDIR)/mount-fr965
+	$(INSTALL) -m 755 mount-fenix7pro.sh $(DESTDIR)$(BINDIR)/mount-fenix7pro
 	$(INSTALL) -m 755 mount-edge540.sh $(DESTDIR)$(BINDIR)/mount-edge540
 	$(INSTALL) -m 755 mount-edge840.sh $(DESTDIR)$(BINDIR)/mount-edge840
 	$(INSTALL) -m 755 mount-bolt.sh $(DESTDIR)$(BINDIR)/mount-bolt
@@ -111,6 +167,8 @@ install: $(TARGETS)
 	$(INSTALL) -m 644 sync-fr945.service $(DESTDIR)$(SYSTEMDDIR)
 	$(INSTALL) -m 644 mount-fr965.service $(DESTDIR)$(SYSTEMDDIR)
 	$(INSTALL) -m 644 sync-fr965.service $(DESTDIR)$(SYSTEMDDIR)
+	$(INSTALL) -m 644 mount-fenix7pro.service $(DESTDIR)$(SYSTEMDDIR)
+	$(INSTALL) -m 644 sync-fenix7pro.service $(DESTDIR)$(SYSTEMDDIR)
 	$(INSTALL) -m 644 mount-edge540.service $(DESTDIR)$(SYSTEMDDIR)
 	$(INSTALL) -m 644 sync-edge540.service $(DESTDIR)$(SYSTEMDDIR)
 	$(INSTALL) -m 644 mount-edge840.service $(DESTDIR)$(SYSTEMDDIR)

@@ -1,0 +1,12 @@
+; -*- mode: conf -*-
+[Unit]
+Description=Mount the Fenix 7 Pro MTP device
+
+[Service]
+Type=forking
+ExecStart=@@BINDIR@@/mount-fenix7pro
+ExecStop=/usr/bin/fusermount -u /media/fenix7pro
+Restart=no
+WorkingDirectory=/
+User=root
+Group=root

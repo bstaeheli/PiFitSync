@@ -1,0 +1,49 @@
+{
+	"folders": [
+		{
+			"path": "."
+		}
+	],
+	"settings": {
+        "accessibility.hideAccessibleView": true,
+        "chat.agent.maxRequests": 256,
+        "chat.checkpoints.showFileChanges": true,
+        "chat.customAgentInSubagent.enabled": true,
+        "chat.instructionsFilesLocations": {
+            ".github/instructions": true
+        },
+        "chat.mcp.autostart": "newAndOutdated",
+        "chat.mcp.gallery.enabled": true,
+        "chat.tools.terminal.autoApprove": {
+            "cd": true,
+            "git": true,
+            "npm": true,
+            "python": true,
+            "./scripts/validate-plan-template.sh": true,
+            "/^make clean && make endurain-tests && \\./endurain-tests && make fit-sync-usb$/": {
+                "approve": true,
+                "matchCommandLine": true
+            }
+        },
+        "chat.tools.urls.autoApprove": {
+            "https://duckduckgo.com": {
+                "approveRequest": false,
+                "approveResponse": true
+            },
+            "https://github.com": {
+                "approveRequest": false,
+                "approveResponse": true
+            },
+            "https://vtk.org": true,
+            "https://www.google.com": {
+                "approveRequest": false,
+                "approveResponse": true
+            }
+        },
+        "chat.useAgentSkills": true,
+        "editor.accessibilitySupport": "off",
+        "github.copilot.nextEditSuggestions.enabled": true,
+        "terminal.integrated.accessibleViewFocusOnCommandExecution": false
+
+	}
+}

@@ -80,10 +80,10 @@ Also add the following to the end of the same file (`/etc/samba/smb.conf`):
 
 #### Install other prerequisites
 
-Packages `libudev`, `git`, `python3` and `rsync`, `libusb` and `jmtpfs` will
-need to be installed first:
+Packages `libudev`, `git`, `python3`, `rsync`, `libusb`, `jmtpfs`, `libcurl`,
+`jsoncpp` and `sqlite3` development files need to be installed first:
   
-    sudo apt-get install libudev-dev git rsync libusb-1.0-0-dev jmtpfs
+    sudo apt-get install libudev-dev git rsync libusb-1.0-0-dev jmtpfs libcurl4-openssl-dev libjsoncpp-dev libsqlite3-dev
 
 #### Build and install FitSync
 
@@ -113,6 +113,31 @@ ID:
     mkdir ~/FitSync/0-ByName
     ### REPLACE with the real device serial number:
     ln -s ~/FitSync/3916163708/Activities ~/FitSync/0-ByName/fr920
+
+### Configure Endurain upload
+
+Endurain upload is optional. If `~/.config/fit-sync/endurain.conf` does not
+exist, `fit-sync-usb` keeps the previous behavior and only copies FIT files to
+local storage.
+
+Create the config file with restrictive permissions:
+
+    mkdir -p ~/.config/fit-sync
+    chmod 700 ~/.config/fit-sync
+    cat > ~/.config/fit-sync/endurain.conf <<'EOF'
+    endurain_url=https://endurain.example
+    endurain_username=your-user
+    endurain_password=your-password
+    endurain_enabled=true
+    endurain_verify_tls=true
+    EOF
+    chmod 600 ~/.config/fit-sync/endurain.conf
+
+Successful Activity FIT uploads are tracked in
+`~/FitSyncData/endurain-upload-state.db`. The state database directory is
+created automatically when uploads are enabled. If the database is missing,
+unwritable or corrupt, uploads are disabled for that run and local FIT file
+copying continues.
 
 ### Monitoring and Diagnosing faults
 

@@ -1,7 +1,9 @@
 #include "LinuxUtil.h"
 #include "Storage.h"
+#include "Endurain.h"
 #include "FitFile.h"
 
+#include <memory>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -61,6 +63,135 @@ void GetFitFileId(Buffer &buf, fit::FitFileId &fid)
     }
 }
 
+void LogInfo(const std::string &message)
+{
+    if (g_DaemonMode)
+        syslog(LOG_INFO, "%s", message.c_str());
+    else
+        std::cout << message << "\n";
+}
+
+void LogError(const std::string &message)
+{
+    if (g_DaemonMode)
+        syslog(LOG_ERR, "%s", message.c_str());
+    else
+        std::cerr << message << "\n";
+}
+
+struct EndurainRunState {
+    bool enabled = false;
+    bool auth_blocked = false;
+    EndurainConfig config;
+    std::unique_ptr<EndurainUploadStateStore> store;
+    std::unique_ptr<EndurainClient> client;
+    std::string access_token;
+
+    void DisableUploadsForRun(const std::string &reason)
+    {
+        enabled = false;
+        auth_blocked = true;
+        access_token.clear();
+        store.reset();
+        client.reset();
+        LogError(reason);
+    }
+
+    void UploadActivityAfterCopy(const std::string &file_path, const fit::FitFileId &fid, const std::string &file_name)
+    {
+        if (!enabled) {
+            return;
+        }
+
+        const EndurainUploadRecord record = {
+            static_cast<unsigned>(fid.SerialNumber.value),
+            fid.TimeCreated.value,
+            fid.Type.value,
+            file_name,
+        };
+
+        try {
+            if (store->HasUploaded(record)) {
+                return;
+            }
+        }
+        catch (const std::exception &e) {
+            DisableUploadsForRun(std::string("Endurain uploads disabled for this run: state DB read failed: ") + e.what());
+            return;
+        }
+
+        if (access_token.empty() && !auth_blocked) {
+            try {
+                access_token = client->Authenticate();
+            }
+            catch (const std::exception &e) {
+                auth_blocked = true;
+                LogError(std::string("Endurain authentication failed: ") + e.what());
+                return;
+            }
+        }
+
+        if (auth_blocked || access_token.empty()) {
+            return;
+        }
+
+        try {
+            client->UploadActivityFile(file_path, file_name, access_token);
+        }
+        catch (const std::exception &e) {
+            LogError(std::string("Endurain activity upload failed for ") + file_name + ": " + e.what());
+            return;
+        }
+
+        try {
+            store->MarkUploaded(record);
+        }
+        catch (const std::exception &e) {
+            DisableUploadsForRun(std::string("Endurain uploads disabled for this run: state DB write failed: ") + e.what());
+            return;
+        }
+
+        LogInfo(std::string("Uploaded Activity FIT file to Endurain: ") + file_name);
+    }
+};
+
+std::unique_ptr<EndurainRunState> g_EndurainRunState;
+
+void InitializeEndurain()
+{
+    auto run_state = std::make_unique<EndurainRunState>();
+    const EndurainConfigLoadResult config_result = LoadDefaultEndurainConfig();
+
+    if (!config_result.file_present) {
+        g_EndurainRunState = std::move(run_state);
+        return;
+    }
+
+    if (!config_result.error_message.empty()) {
+        LogError(std::string("Endurain integration disabled: ") + config_result.error_message);
+        g_EndurainRunState = std::move(run_state);
+        return;
+    }
+
+    if (!config_result.enabled) {
+        g_EndurainRunState = std::move(run_state);
+        return;
+    }
+
+    try {
+        run_state->config = config_result.config;
+        run_state->store = std::make_unique<EndurainUploadStateStore>(
+            EndurainUploadStateStore::Open(GetDefaultEndurainStateDbPath()));
+        run_state->client = std::make_unique<EndurainClient>(run_state->config);
+        run_state->enabled = true;
+    }
+    catch (const std::exception &e) {
+        LogError(std::string("Endurain uploads disabled for this run: ") + e.what());
+    }
+
+    g_EndurainRunState = std::move(run_state);
+}
+
 };                                      // end anonymous namespace
 
 std::queue<std::string> g_DelayedDirs;
@@ -106,6 +237,9 @@ void ProcessFitFile(const std::string &path)
                 syslog(LOG_INFO, "%s went into %s", path.c_str(), target.str().c_str());
             else
                 std::cout << path << " went into " << target.str() << "\n";
+
+            if (file_type == FST_ACTIVITY && g_EndurainRunState)
+                g_EndurainRunState->UploadActivityAfterCopy(target.str(), fid, BaseName(target.str()));
         }
     }
     catch (const std::exception &e) {
@@ -210,6 +344,8 @@ int main(int argc, char **argv)
     }
 
     if (! AquirePidLock(g_PidFile)) return 1;
+
+    InitializeEndurain();
 
     try {
         g_DelayedDirs.push(dir);

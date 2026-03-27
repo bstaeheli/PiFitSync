@@ -48,6 +48,8 @@ ipch/
 *.*~
 *.~*
 *.swp
+*.github
+*.agent-output
 
 # Git temporary merge files
 *.BACKUP.*
