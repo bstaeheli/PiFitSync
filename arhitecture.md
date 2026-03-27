@@ -1,220 +1,244 @@
-When a Garmin device is plugged into a USB port, PiFitSync is supposed to
-detect it and copy the FIT files to the ~/FitSync folder.  The `fit-sync-usb`
-is used to copy the files, but detecting the USB insertion, mounting the drive
-and starting the utility is surprisingly complex and involves a lot of files
-and services.
+PiFitSync automatically pulls FIT files from supported Garmin and Wahoo
+devices into local storage on the Raspberry Pi. The code path is a mix of
+udev rules, systemd services, shell helpers, and C++ binaries. This document
+describes the current implemented architecture and calls out the next planned
+extension points explicitly.
 
-The sections below document this process, mostly for the authors benefit when
-he will have to look at this code again in a few years time.  If you know a
-simpler way, the author of this package would like to know it.
+# Current architecture
 
-# Synching Garmin MTP devices
+## MTP device sync pipeline
 
-Most newer Garmin devices appear as MTP devices and the steps below are used
-to detect the device insertion into one of the Raspberry PI's USB ports and
-start `fit-sync-usb`
+Most newer supported devices appear as MTP devices. PiFitSync handles them
+through a generic pipeline:
 
-## UDEV Rules
+1. `99-fit-sync.rules` detects an added USB interface with `ATTR{interface}=="MTP"`
+2. udev runs `on-mtp-added`
+3. `on-mtp-added.sh` resolves the parent USB device, reads `idVendor`,
+   `idProduct`, `busnum`, and `devnum`, and maps the device to a known
+   `device_tag`
+4. The script stores runtime state in `/var/run/fit-sync/mtp-<device_tag>-device`
+   and `/var/run/fit-sync/mtp-<device_tag>-kname`
+5. The script starts `mount-<device_tag>.service` and `sync-<device_tag>.service`
+6. The mount service keeps `jmtpfs` running while the device is mounted
+7. The sync service runs `fit-sync-usb`
 
-The UDEV rules relevant to MTP device mounting/unmounting in
-`99-fit-sync.rules` are:
+Supported MTP devices in the current implementation are:
+
+| Device | USB ID | Device tag | Mount point |
+|--------|--------|------------|-------------|
+| Garmin Forerunner 945 | `091e:4c29` | `fr945` | `/media/fr945` |
+| Garmin Edge 540 | `091e:4fdd` | `edge540` | `/media/edge540` |
+| Garmin Edge 840 | `091e:4fde` | `edge840` | `/media/edge840` |
+| Garmin Forerunner 965 | `091e:50db` | `fr965` | `/media/fr965` |
+| Garmin Fenix 7 Pro | `091e:5117` | `fenix7pro` | `/media/fenix7pro` |
+| Wahoo Bolt | `05c6:9039` | `bolt` | `/media/bolt` |
+
+The important change from the older FR945-only setup is that the detection
+script is now generic. It does not hardcode a single watch anymore; it routes
+to per-device mount and sync services based on the detected USB IDs.
+
+### Device add flow
+
+The relevant udev rule is:
 
 ```
 SUBSYSTEM=="usb", ACTION=="add", ATTR{interface}=="MTP", RUN+="/usr/local/libexec/fit-sync/on-mtp-added %p"
+```
+
+`on-mtp-added.sh` receives the sysfs path for the MTP interface, moves one
+level up to the actual USB device, then identifies the supported device.
+If the device is known, it writes:
+
+- `/var/run/fit-sync/mtp-<device_tag>-kname`
+- `/var/run/fit-sync/mtp-<device_tag>-device`
+
+and starts:
+
+- `mount-<device_tag>.service`
+- `sync-<device_tag>.service`
+
+For the Garmin Fenix 7 Pro this means:
+
+- `mount-fenix7pro.service`
+- `sync-fenix7pro.service`
+
+### Device remove flow
+
+Removal is also generic. udev runs `on-mtp-removed` for every USB remove
+event:
+
+```
 SUBSYSTEM=="usb", ACTION=="remove", RUN+="/usr/local/libexec/fit-sync/on-mtp-removed %k"
 ```
 
-And they launch two scripts, `on-mtp-added` when a device is added and
-`on-mtp-removed` when the device is removed.
+`on-mtp-removed.sh` scans `/var/run/fit-sync/mtp-*-kname`, finds the matching
+device tag, stops the corresponding `mount-<device_tag>.service`, and removes
+the runtime state files for that device.
 
-### UDEV Rule for adding the device
+### Mount services
 
-An udev rule is used to detect when a MTP device from the "usb" subsusystem is
-added, to call `on-mtp-added`:
+Each supported MTP device has its own small mount wrapper script and systemd
+service. The wrapper reads `/var/run/fit-sync/mtp-<device_tag>-device` and
+passes the bus/device pair to `jmtpfs` so the correct MTP device is mounted.
 
-```
-SUBSYSTEM=="usb", ACTION=="add", ATTR{interface}=="MTP", RUN+="/usr/local/libexec/on-mtp-added %p"
-```
+Example: Fenix 7 Pro
 
-`on-mtp-added` receives the device path (`sys` has to be prepended to it), it
-will than:
+- `mount-fenix7pro.sh` reads `/var/run/fit-sync/mtp-fenix7pro-device`
+- `mount-fenix7pro.service` mounts the device on `/media/fenix7pro`
+- `ExecStop=/usr/bin/fusermount -u /media/fenix7pro` cleanly unmounts it
 
-* determine the parent device (this is just the parent folder in the tree).
-  The UDEV rule matches against the MTP interface, but the actual device is
-  the parent -- this parent device is simply the parent folder.
-  
-* determine the vendor id and product id from the `idVendor` and `idProduct`
-  files in the parent device folder, and check them against the desired device
-  for a FR945 (script will exit if it does not)
-  
-* determine the bus and device numbers (contents of the `busnum` and `devnum`
-  files) -- this information is needed by the `jmtpfs` utility to mount the
-  correct MTP device.  This information is saved into
-  `/var/run/fit-sync/mtp-device`, and will be used by the device mount script,
-  `mount-fr945`
+The mount services are `Type=forking`, because the mount is only considered
+ready after `jmtpfs` has detached and the FUSE mount is active.
 
-* determine the kernel device name -- this is the folder name of the parent
-  device.  This will be saved in `/var/run/fit-sync/mtp-kname` and will be
-  used by `on-mtp-removed` script to determine if our device was removed and
-  the drive needs to be unmounted.
+### Sync services
 
-* start the "mount-fr945.service" using `systemctl start mount-fr945.service`
-  -- the `jmtpfs` utility needs to keep running while the drive is mounted and
-  udev scripts neeed to run in a short amount of time so we cannot launch
-  servers directly from here.
-  
-* start the "sync-fr945.service" using `systemctl start sync-fr945.service` --
-  this will copy the FIT files into ~/FitSync to be shared over the network.
-  This service has a dependency listed on the `mount-fr945.service` so,
-  systemd will make sure the start is delayed until the file system is
-  mounted.
+Each MTP device also has a dedicated sync service that points `fit-sync-usb`
+at the mounted GARMIN directory.
 
-### UDEV Rules for removing the device
+For the Fenix 7 Pro, the current service is:
 
-There is no remove action against the MTP device directly, so we add a rule
-against any USB device and call `on-mtp-removed` script to figure out the
-rest:
+- working directory: `/media/fenix7pro/Internal Storage/GARMIN`
+- command: `fit-sync-usb -p /run/fit-sync/fit-sync-fenix7pro.pid -d .`
 
-```
-SUBSYSTEM=="usb", ACTION=="remove", RUN+="/usr/local/libexec/on-mtp-removed %k"
-```
+This reflects the current implemented device path for the Fenix 7 Pro.
 
-`on-mtp-removed` receives the kernel device name for the device that was
-removed, it will than:
+## Legacy USB mass-storage pipeline
 
-* verify that the kernel name is the same as the one saved in
-  `/var/run/fit-sync/mtp-kname`
+Older Garmin devices that appear as block devices still use the older
+mass-storage path. udev identifies a device with filesystem label `GARMIN`,
+starts `mount-garmin@.service`, then runs `fit-sync-usb.service` and
+`fit-sync-epo.service`.
 
-* if it is, stop the "mount-fr945.service" using `systemctl stop
-  mount-fr945.service`
+This path still exists and is unchanged by the recent Fenix 7 Pro or Endurain
+work.
 
-### The MTP Drive Mounting/Unmounting Service
+## `fit-sync-usb` processing flow
 
-Mounting (and unmounting) the MTP device is done using a systemd service.
-This is required, because the `jmtpfs` utility needs to be running while the
-MTP device is mounted, so it is really a "service".  The contents of the
-service file are as follows:
+`fit-sync-usb` is the common C++ binary used by the USB sync services.
+Its current behaviour is:
 
-```
-; -*- mode: conf -*-
-[Unit]
-Description=Mount the fr945 MTP device
+1. Recursively scan the provided GARMIN directory
+2. Read each `.fit` file
+3. Extract FIT metadata from `FileId`
+4. Copy the file into local storage based on device serial number and FIT file
+   type
+5. If Endurain is enabled and the file type is `Activity`, attempt upload
 
-[Service]
-Type=forking
-ExecStart=@@BINDIR@@/mount-fr945
-ExecStop=/usr/bin/fusermount -u /media/fr945
-Restart=no
-WorkingDirectory=/
-User=root
-Group=root
-```
+Local storage remains the primary output of the sync. The storage path is
+under the effective user's home directory:
 
-In particular, the service is setup as forking (this ensures the system is
-considered started only after the file system is mounted).  Also, rather than
-calling `jmtpfs` directly, the `mount-fr945` shell script is used.  This
-script will read the device from `/var/run/fit-sync/mtp-device` and ensures
-that the correct MTP device is mounted.
+`$HOME/FitSync/<device_serial>/<type-directory>/`
 
-The service is set up to call `fusermount` to unmount the drive when the
-service is deactivated.
+Examples of current type directories include:
 
-### The sync service
+- `Activities`
+- `Monitoring`
+- `Workouts`
 
-The `fit-sync-usb` utility is used to copy FIT files from the FR945 to the
-`~/FitSync` folder, which is share over the network.  This is done using
-another systemd service, `sync-fr945.service`.
+In the default USB service configuration, `fit-sync-usb` is not started with
+`-a`, so the normal sync path currently copies `Activity` FIT files only.
+The binary can copy more file types when invoked with `-a`, but that is not
+how the standard device services are currently wired.
 
-```
-; -*- mode: conf -*-
+## Optional Endurain upload path
 
-[Unit]
-Description=Download FIT files from a FR945
-After=fit-sync-setup.service
-Requires=mount-fr945.service
-After=mount-fr945.service
+Plan 002 added an optional Endurain integration inside `fit-sync-usb`. This is
+an additive step after the local file write, not a replacement for local
+storage.
 
-[Service]
-Type=forking
-PIDFile=/run/fit-sync/fit-sync-fr945.pid
-ExecStart=@@BINDIR@@/fit-sync-usb -p /run/fit-sync/fit-sync-fr945.pid -d /media/fr945/Primary/GARMIN
-Restart=no
-WorkingDirectory=/media/fr945/Primary/GARMIN
-User=@@USER@@
-Group=@@GROUP@@
-```
+Current implemented behaviour:
 
-# Synching GARMIN USB Drive devices
+- Endurain integration is disabled when the config file is missing
+- Local copy always remains the first-class output
+- Only `Activity` FIT files are uploaded
+- Upload failure does not block the local copy or the rest of the sync run
+- Successfully uploaded activities are deduplicated through a local SQLite DB
 
-Previous generation Garmin devices show up as USB drives when plugged in and
-the steps below are used to mount these drives and start up `fit-sync-usb`
+### Endurain configuration
 
-The whole process is controlled by UDEV rules which trigger when a new
-"sd[a-z]" device shows up.  `blkid` is used to get the drive label and, if the
-label is "GARMIN", the device is mounted using `/bin/mount` and the
-`fit-sync-usb.service` is started.  Note that mounting is done by starting a
-separate service (`mount-garmin@.service`), since mounting file systems are
-"lost" since UDEV runs the processes in as separate namespace.
+The current config file path is:
 
-The rules also arrange for an unmount command to be used when the device is
-removed.
+`$HOME/.config/fit-sync/endurain.conf`
 
-```
-KERNEL=="sd[a-z]", GOTO="start_automount"
-KERNEL=="sd[a-z][0-9]", GOTO="start_automount"
-GOTO="end_automount"
+The file must pass runtime validation before it is used:
 
-LABEL="start_automount"
-IMPORT{program}="/sbin/blkid -o udev -p /dev/%k"
-ENV{ID_FS_LABEL}=="GARMIN", GOTO="garmin_automount"
-GOTO="end_automount"
+- regular file only
+- owned by the effective user
+- not readable by group or other
 
-### Mount a Garmin USB device on /media/garmin and start synching files
+The expected keys are:
 
-LABEL="garmin_automount"
+- `endurain_url`
+- `endurain_username`
+- `endurain_password`
+- optional: `endurain_enabled`
+- optional: `endurain_verify_tls`
 
-ACTION=="add", RUN+="/bin/systemctl start mount-garmin@%k.service"
-ACTION=="add", RUN+="/bin/systemctl start fit-sync-usb.service"
-ACTION=="add", RUN+="/bin/systemctl start fit-sync-epo.service"
+### Endurain state database
 
-# Run umount when the device is removed (this will only useful if the device
-# is prematurely removed.)
-ACTION=="remove", RUN+="/bin/systemctl stop mount-garmin@%k.service"
+Successful uploads are tracked in:
 
-GOTO="end_automount"
+`$HOME/FitSyncData/endurain-upload-state.db`
 
-LABEL="end_automount"
-```
+This SQLite database is used to avoid re-uploading activities that already
+succeeded in a previous run.
 
-The `mount-garmin@.service` is a service that mounts the garmin device -- we
-cannot run mount directly from an udev rule, since this process is run in a
-separate namespace and the mount is not visible to the "outside" world.
+### Endurain request flow
 
-The `fit-sync-usb.service` simply launches `fit-sync-usb` -- this is needed
-since programs run as part of an udev rule must complete quickly and udev ends
-up killing the process otherwise.
+When Endurain is enabled, `fit-sync-usb` does the following for each newly
+copied `Activity` FIT file:
 
-There is also a `fit-sync-epo.service` which runs a python script to download
-EPO data to the device -- this is only needed if you don't have the device
-paired up with your smart phone, which already downloads that data.
+1. Check the SQLite state DB to see whether this activity was already uploaded
+2. Authenticate against `POST /api/v1/auth/login`
+3. Keep the returned bearer token in memory only
+4. Upload the FIT file to `POST /api/v1/activities/create/upload`
+5. Mark the upload as successful in the SQLite DB only after HTTP success
 
-# Random notes
+The current implementation is intentionally scoped to `Activity` uploads only.
+Files from `GARMIN/Monitor` are not uploaded yet.
 
-Connect the FR945 and check `/var/log/syslog` for the device name, should be
-something like,
-`/sys/devices/platform/scb/fd500000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0/usb1/1-1/1-1.2/1-1.2:1.0`,
-check with `ls` that there are no subdirectories -- you want the deepest path.
-Run the following command to print out the attributes for each level of the
-tree.
+## Build and install wiring
 
-    udevadm info --attribute-walk --path=$DEVPATH
+The `Makefile` now builds and installs the Fenix 7 Pro service files and links
+`fit-sync-usb` with the libraries needed for Endurain support:
 
-Depending on how the UDEV rules are setup, they may match multiple times in
-the tree (e.g. if matching only on the "idVendor" and "idProduct" attributes).
-The command below can be used to determine what will be run for a specific
-device -- note that this can be misleading, since you have to specify the
-device, while the udev rules will run on all devices and the rule you wrote
-had multiple matches...
+- `libcurl`
+- `jsoncpp`
+- `sqlite3`
 
-    udevadm test $DEVPATH
+It also installs:
+
+- `mount-fenix7pro.sh`
+- `mount-fenix7pro.service`
+- `sync-fenix7pro.service`
+
+# Planned extension points
+
+The items in this section are planned next steps. They are not implemented in
+the current code.
+
+## Monitor and sleep upload to Endurain
+
+Planned future behaviour:
+
+- upload FIT files from `GARMIN/Monitor`
+- reuse the existing Endurain authentication flow
+- reuse the same upload endpoint already used for activities
+- keep the local copy path as the source of truth
+
+This is explicitly future work. The current implementation does not upload
+Monitor or sleep-related FIT files.
+
+## Structured archive and device cleanup
+
+Planned future behaviour:
+
+- archive local `Activity` FIT files into a date-based hierarchy
+- archive local monitoring FIT files into a separate date/week-based hierarchy
+- add retention-based cleanup of old files from the device
+- only delete from the device after successful local archival
+
+This is also explicitly future work. The current implementation copies files
+locally and optionally uploads activities to Endurain, but it does not yet
+perform structured archive moves or device-side cleanup.
     
