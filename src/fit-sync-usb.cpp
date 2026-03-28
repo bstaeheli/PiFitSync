@@ -97,7 +97,7 @@ struct EndurainRunState {
         LogError(reason);
     }
 
-    void UploadActivityAfterCopy(const std::string &file_path, const fit::FitFileId &fid, const std::string &file_name)
+    void UploadAfterCopy(const std::string &file_path, const fit::FitFileId &fid, const std::string &file_name)
     {
         if (!enabled) {
             return;
@@ -135,11 +135,13 @@ struct EndurainRunState {
             return;
         }
 
+        auto type_name = FileTypeName(static_cast<AntfsFileSubType>(fid.Type.value));
+
         try {
             client->UploadActivityFile(file_path, file_name, access_token);
         }
         catch (const std::exception &e) {
-            LogError(std::string("Endurain activity upload failed for ") + file_name + ": " + e.what());
+            LogError(std::string("Endurain ") + type_name + " upload failed for " + file_name + ": " + e.what());
             return;
         }
 
@@ -151,7 +153,7 @@ struct EndurainRunState {
             return;
         }
 
-        LogInfo(std::string("Uploaded Activity FIT file to Endurain: ") + file_name);
+        LogInfo(std::string("Uploaded ") + type_name + " FIT file to Endurain: " + file_name);
     }
 };
 
@@ -196,8 +198,8 @@ void InitializeEndurain()
 
 std::queue<std::string> g_DelayedDirs;
 
-// when true, all FIT files are copied, by default only Activity FIT file
-// types are copied.
+// when true, all FIT files are copied, by default only Activity and Monitoring
+// FIT file types are copied.
 bool g_AllFiles = false;
 
 std::string BaseName(const std::string &path)
@@ -218,7 +220,7 @@ void ProcessFitFile(const std::string &path)
         fit::FitFileId fid;
         GetFitFileId(fit_file, fid);
         auto file_type = static_cast<AntfsFileSubType>(fid.Type.value);
-        if (g_AllFiles || file_type == FST_ACTIVITY)
+        if (g_AllFiles || file_type == FST_ACTIVITY || IsMonitoringFileType(file_type))
         {
             auto p = GetFileStoragePath(
                 fid.SerialNumber,
@@ -238,8 +240,8 @@ void ProcessFitFile(const std::string &path)
             else
                 std::cout << path << " went into " << target.str() << "\n";
 
-            if (file_type == FST_ACTIVITY && g_EndurainRunState)
-                g_EndurainRunState->UploadActivityAfterCopy(target.str(), fid, BaseName(target.str()));
+            if (IsEndurainUploadEligible(file_type) && g_EndurainRunState)
+                g_EndurainRunState->UploadAfterCopy(target.str(), fid, BaseName(target.str()));
         }
     }
     catch (const std::exception &e) {

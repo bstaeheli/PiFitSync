@@ -133,7 +133,7 @@ Create the config file with restrictive permissions:
     EOF
     chmod 600 ~/.config/fit-sync/endurain.conf
 
-Successful Activity FIT uploads are tracked in
+Successful Activity and Monitoring FIT uploads are tracked in
 `~/FitSyncData/endurain-upload-state.db`. The state database directory is
 created automatically when uploads are enabled. If the database is missing,
 unwritable or corrupt, uploads are disabled for that run and local FIT file

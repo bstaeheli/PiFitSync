@@ -122,7 +122,8 @@ Its current behaviour is:
 3. Extract FIT metadata from `FileId`
 4. Copy the file into local storage based on device serial number and FIT file
    type
-5. If Endurain is enabled and the file type is `Activity`, attempt upload
+5. If Endurain is enabled and the file type is `Activity` or `Monitoring`,
+   attempt upload
 
 Local storage remains the primary output of the sync. The storage path is
 under the effective user's home directory:
@@ -136,8 +137,8 @@ Examples of current type directories include:
 - `Workouts`
 
 In the default USB service configuration, `fit-sync-usb` is not started with
-`-a`, so the normal sync path currently copies `Activity` FIT files only.
-The binary can copy more file types when invoked with `-a`, but that is not
+`-a`, so the normal sync path copies `Activity` and `Monitoring` FIT files.
+The binary can copy all file types when invoked with `-a`, but that is not
 how the standard device services are currently wired.
 
 ## Optional Endurain upload path
@@ -150,9 +151,9 @@ Current implemented behaviour:
 
 - Endurain integration is disabled when the config file is missing
 - Local copy always remains the first-class output
-- Only `Activity` FIT files are uploaded
+- `Activity` and `Monitoring` FIT files are uploaded
 - Upload failure does not block the local copy or the rest of the sync run
-- Successfully uploaded activities are deduplicated through a local SQLite DB
+- Successfully uploaded files are deduplicated through a local SQLite DB
 
 ### Endurain configuration
 
@@ -186,16 +187,17 @@ succeeded in a previous run.
 ### Endurain request flow
 
 When Endurain is enabled, `fit-sync-usb` does the following for each newly
-copied `Activity` FIT file:
+copied `Activity` or `Monitoring` FIT file:
 
-1. Check the SQLite state DB to see whether this activity was already uploaded
+1. Check the SQLite state DB to see whether this file was already uploaded
 2. Authenticate against `POST /api/v1/auth/login`
 3. Keep the returned bearer token in memory only
 4. Upload the FIT file to `POST /api/v1/activities/create/upload`
 5. Mark the upload as successful in the SQLite DB only after HTTP success
 
-The current implementation is intentionally scoped to `Activity` uploads only.
-Files from `GARMIN/Monitor` are not uploaded yet.
+The dedup identity covers `device_serial`, `fit_time_created`, `fit_file_type`,
+and `file_name`, so Activity and Monitoring records with identical metadata
+are correctly distinguished by file type.
 
 ## Build and install wiring
 
@@ -216,18 +218,6 @@ It also installs:
 
 The items in this section are planned next steps. They are not implemented in
 the current code.
-
-## Monitor and sleep upload to Endurain
-
-Planned future behaviour:
-
-- upload FIT files from `GARMIN/Monitor`
-- reuse the existing Endurain authentication flow
-- reuse the same upload endpoint already used for activities
-- keep the local copy path as the source of truth
-
-This is explicitly future work. The current implementation does not upload
-Monitor or sleep-related FIT files.
 
 ## Structured archive and device cleanup
 
