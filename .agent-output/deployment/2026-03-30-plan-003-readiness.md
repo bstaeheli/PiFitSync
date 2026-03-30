@@ -30,12 +30,14 @@ The implementation for Plan 003 is complete, verified by the new HTTP-stub-backe
 1. **Directories Prepared**: Verified `closed/` directories exist.
 2. **Metadata Updated**: Documents staged with final approval statuses.
 3. **Changes Staged**: All source, documentation, validator script, and updated `.gitignore` staged.
-4. **Committed Locally**: `git commit` executed with Plan 003 reference.
+4. **Committed Locally**: Plan 003 was committed locally and then finalized with a follow-up DevOps closure commit.
 5. **Documents Closed**: Planning, implementation, QA, and UAT artifacts moved to `closed/`.
 
 ## Git Commit Details
 
-**Commit Hash**: `84d68ef`
+**Commit Hashes**:
+- `84d68ef` — Close Plan 003 documents after commit
+- `0a1f41a` — Finalize Plan 003 DevOps closure
 **Message**:
 ```
 Plan 003: Endurain Monitor and Sleep Upload
