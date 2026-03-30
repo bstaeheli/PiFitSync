@@ -72,11 +72,17 @@ ANT_OBJS=$(ANT_SOURCES:.cpp=.o)
 USB_SOURCES=fit-sync-usb.cpp
 USB_OBJS=$(USB_SOURCES:.cpp=.o)
 
+USB_WORKFLOW_SOURCES=UsbSyncWorkflow.cpp
+USB_WORKFLOW_OBJS=$(USB_WORKFLOW_SOURCES:.cpp=.o)
+
 ENDURAIN_SOURCES=Endurain.cpp
 ENDURAIN_OBJS=$(ENDURAIN_SOURCES:.cpp=.o)
 
 ENDURAIN_TEST_SOURCES=EndurainTests.cpp
 ENDURAIN_TEST_OBJS=$(ENDURAIN_TEST_SOURCES:.cpp=.o)
+
+ENDURAIN_TEST_SUPPORT_SOURCES=LinuxUtil.cpp Storage.cpp FitFile.cpp
+ENDURAIN_TEST_SUPPORT_OBJS=$(ENDURAIN_TEST_SUPPORT_SOURCES:.cpp=.o)
 
 TARGETS= fit-sync-ant			\
 	fit-sync-usb			\
@@ -106,18 +112,19 @@ TARGETS= fit-sync-ant			\
 all : $(TARGETS)
 
 test: endurain-tests
+	@./endurain-tests
 
 fit-sync-ant : $(COMMON_OBJS) $(ANT_OBJS)
 	@echo "Creating $@ ..."
 	@$(CXX) -o $@ $^ $(LDFLAGS)
 
-fit-sync-usb : $(COMMON_OBJS) $(USB_OBJS) $(ENDURAIN_OBJS)
+fit-sync-usb : $(COMMON_OBJS) $(USB_OBJS) $(USB_WORKFLOW_OBJS) $(ENDURAIN_OBJS)
 	@echo "Creating $@ ..."
 	@$(CXX) -o $@ $^ $(LDFLAGS) $(ENDURAIN_LIBS)
 
-endurain-tests : $(ENDURAIN_OBJS) $(ENDURAIN_TEST_OBJS)
+endurain-tests : $(ENDURAIN_OBJS) $(USB_WORKFLOW_OBJS) $(ENDURAIN_TEST_SUPPORT_OBJS) $(ENDURAIN_TEST_OBJS)
 	@echo "Creating $@ ..."
-	@$(CXX) -o $@ $^ $(ENDURAIN_LIBS)
+	@$(CXX) -o $@ $^ $(LDFLAGS) $(ENDURAIN_LIBS)
 
 clean:
 	-rm *.o *.d
@@ -137,7 +144,7 @@ install: $(TARGETS)
 	mkdir --parents $(DESTDIR)$(UDEVDIR) || true
 	mkdir --parents $(DESTDIR)$(ETCDIR) || true
 	mkdir --parents /media/garmin-edge || true
-	mkdir --parents /media/fr945 || tru
+	mkdir --parents /media/fr945 || true
 	mkdir --parents /media/fr965 || true
 	mkdir --parents /media/fenix7pro || true
 	mkdir --parents /media/edge540 || true

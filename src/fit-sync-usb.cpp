@@ -2,6 +2,7 @@
 #include "Storage.h"
 #include "Endurain.h"
 #include "FitFile.h"
+#include "UsbSyncWorkflow.h"
 
 #include <memory>
 #include <sys/types.h>
@@ -12,7 +13,6 @@
 #include <utime.h>
 #include <queue>
 #include <iostream>
-#include <sstream>
 #include <sstream>
 #include <syslog.h>
 
@@ -80,80 +80,37 @@ void LogError(const std::string &message)
 }
 
 struct EndurainRunState {
-    bool enabled = false;
-    bool auth_blocked = false;
+    EndurainUploadWorkflow workflow;
     EndurainConfig config;
     std::unique_ptr<EndurainUploadStateStore> store;
     std::unique_ptr<EndurainClient> client;
-    std::string access_token;
 
-    void DisableUploadsForRun(const std::string &reason)
+    EndurainRunState()
     {
-        enabled = false;
-        auth_blocked = true;
-        access_token.clear();
-        store.reset();
-        client.reset();
-        LogError(reason);
-    }
-
-    void UploadAfterCopy(const std::string &file_path, const fit::FitFileId &fid, const std::string &file_name)
-    {
-        if (!enabled) {
-            return;
-        }
-
-        const EndurainUploadRecord record = {
-            static_cast<unsigned>(fid.SerialNumber.value),
-            fid.TimeCreated.value,
-            fid.Type.value,
-            file_name,
+        EndurainUploadWorkflowCallbacks callbacks;
+        callbacks.has_uploaded = [this](const EndurainUploadRecord &record) {
+            return store->HasUploaded(record);
         };
-
-        try {
-            if (store->HasUploaded(record)) {
-                return;
-            }
-        }
-        catch (const std::exception &e) {
-            DisableUploadsForRun(std::string("Endurain uploads disabled for this run: state DB read failed: ") + e.what());
-            return;
-        }
-
-        if (access_token.empty() && !auth_blocked) {
-            try {
-                access_token = client->Authenticate();
-            }
-            catch (const std::exception &e) {
-                auth_blocked = true;
-                LogError(std::string("Endurain authentication failed: ") + e.what());
-                return;
-            }
-        }
-
-        if (auth_blocked || access_token.empty()) {
-            return;
-        }
-
-        auto type_name = FileTypeName(static_cast<AntfsFileSubType>(fid.Type.value));
-
-        try {
-            client->UploadActivityFile(file_path, file_name, access_token);
-        }
-        catch (const std::exception &e) {
-            LogError(std::string("Endurain ") + type_name + " upload failed for " + file_name + ": " + e.what());
-            return;
-        }
-
-        try {
+        callbacks.mark_uploaded = [this](const EndurainUploadRecord &record) {
             store->MarkUploaded(record);
-        }
-        catch (const std::exception &e) {
-            DisableUploadsForRun(std::string("Endurain uploads disabled for this run: state DB write failed: ") + e.what());
-            return;
-        }
-
-        LogInfo(std::string("Uploaded ") + type_name + " FIT file to Endurain: " + file_name);
+        };
+        callbacks.authenticate = [this]() {
+            return client->Authenticate();
+        };
+        callbacks.upload_file = [this](const std::string &file_path, const std::string &file_name, const std::string &access_token) {
+            client->UploadActivityFile(file_path, file_name, access_token);
+        };
+        callbacks.on_disable = [this]() {
+            store.reset();
+            client.reset();
+        };
+        callbacks.log_info = [](const std::string &message) {
+            LogInfo(message);
+        };
+        callbacks.log_error = [](const std::string &message) {
+            LogError(message);
+        };
+        workflow.SetCallbacks(std::move(callbacks));
     }
 };
 
@@ -185,7 +142,7 @@ void InitializeEndurain()
         run_state->store = std::make_unique<EndurainUploadStateStore>(
             EndurainUploadStateStore::Open(GetDefaultEndurainStateDbPath()));
         run_state->client = std::make_unique<EndurainClient>(run_state->config);
-        run_state->enabled = true;
+        run_state->workflow.enabled = true;
     }
     catch (const std::exception &e) {
         LogError(std::string("Endurain uploads disabled for this run: ") + e.what());
@@ -202,16 +159,6 @@ std::queue<std::string> g_DelayedDirs;
 // FIT file types are copied.
 bool g_AllFiles = false;
 
-std::string BaseName(const std::string &path)
-{
-    auto p = path.find_last_of("/\\");
-    if (p == std::string::npos)
-        return "";
-    else
-        return path.substr(p + 1);
-}
-
-
 void ProcessFitFile(const std::string &path)
 {
     try {
@@ -220,28 +167,22 @@ void ProcessFitFile(const std::string &path)
         fit::FitFileId fid;
         GetFitFileId(fit_file, fid);
         auto file_type = static_cast<AntfsFileSubType>(fid.Type.value);
-        if (g_AllFiles || file_type == FST_ACTIVITY || IsMonitoringFileType(file_type))
-        {
+        EndurainUploadWorkflow *upload_workflow = nullptr;
+        if (g_EndurainRunState) {
+            upload_workflow = &g_EndurainRunState->workflow;
+        }
+
+        if (ProcessParsedFitFile(path, fit_file, fid, g_AllFiles, upload_workflow)) {
             auto p = GetFileStoragePath(
                 fid.SerialNumber,
                 file_type);
             std::ostringstream target;
-            target << p << "/" << BaseName(path);
-            WriteData(target.str(), fit_file);
-
-            // Set the file access and modification times to the FIT creation
-            // time, to make them easier to identify.
-            struct utimbuf tb;
-            tb.actime = tb.modtime = fid.TimeCreated;
-            utime(target.str().c_str(), &tb);
+            target << p << "/" << FitSync::BaseName(path);
 
             if (g_DaemonMode)
                 syslog(LOG_INFO, "%s went into %s", path.c_str(), target.str().c_str());
             else
                 std::cout << path << " went into " << target.str() << "\n";
-
-            if (IsEndurainUploadEligible(file_type) && g_EndurainRunState)
-                g_EndurainRunState->UploadAfterCopy(target.str(), fid, BaseName(target.str()));
         }
     }
     catch (const std::exception &e) {
