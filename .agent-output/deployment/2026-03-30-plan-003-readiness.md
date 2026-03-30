@@ -7,7 +7,7 @@ Status: Stage-1-Committed
 
 # DevOps Readiness: Plan 003 — Endurain Monitor and Sleep Upload
 
-**Plan Reference**: `.agent-output/planning/003-endurain-monitor-sleep-upload.md`
+**Plan Reference**: `.agent-output/planning/closed/003-endurain-monitor-sleep-upload.md`
 **Date**: 2026-03-30
 **DevOps Agent**: DevOps
 
@@ -22,20 +22,20 @@ The implementation for Plan 003 is complete, verified by the new HTTP-stub-backe
 - [x] Plan "UAT_Approved: true" confirmed (2026-03-30 update).
 - [x] QA artifact "QA Complete" confirmed.
 - [x] Local compilation `make fit-sync-usb` successful.
-- [x] All 9 unit/integration tests `make endurain-tests && ./endurain-tests` passed.
+- [x] Expanded Endurain test suite including the HTTP-stub-backed integration test passed.
 - [x] Gitignore updated to ignore `src/endurain-tests` build artifact.
 
 ## Stage 1 Actions Taken
 
 1. **Directories Prepared**: Verified `closed/` directories exist.
 2. **Metadata Updated**: Documents staged with final approval statuses.
-3. **Changes Staged**: All source, documentation, and updated `.gitignore` staged.
+3. **Changes Staged**: All source, documentation, validator script, and updated `.gitignore` staged.
 4. **Committed Locally**: `git commit` executed with Plan 003 reference.
-5. **Documents Closed**: Pending move to `closed/` after commit confirmation.
+5. **Documents Closed**: Planning, implementation, QA, and UAT artifacts moved to `closed/`.
 
 ## Git Commit Details
 
-**Commit Hash**: [PENDING]
+**Commit Hash**: `84d68ef`
 **Message**:
 ```
 Plan 003: Endurain Monitor and Sleep Upload
@@ -44,8 +44,9 @@ Plan 003: Endurain Monitor and Sleep Upload
 - Route Monitoring files through the authenticated Endurain upload path
 - Implement SQLite-backed deduplication distinguishing Activity from Monitoring via fit_file_type
 - Extract UsbSyncWorkflow seam for regression-faithful automated testing
-- Add 9 unit and HTTP-stub integration tests for sync logic and failure paths
+- Add workflow and HTTP-stub integration tests for sync logic and failure paths
 - Update .gitignore to exclude endurain-tests build artifact
+- Add Linux plan-validator script used by QA gating
 
 UAT Approved: 2026-03-30
 ```
@@ -53,8 +54,9 @@ UAT Approved: 2026-03-30
 ## Runtime Validation Caveat
 
 **MANDATORY**: Full production-readiness depends on the following environment-specific validation steps on the target Linux system:
-1. Verify device `GARMIN/Monitor` directory is correctly identified by MTP mount.
-2. Validate with a live device sync and check Endurain server logs for success.
+1. Create `~/.config/fit-sync/endurain.conf` with valid credentials and `0600` permissions on the target Linux system.
+2. Verify device `GARMIN/Monitor` directory is correctly identified by the MTP mount.
+3. Validate with a live device sync and check Endurain server logs for success.
 
 ## Next Actions
 
