@@ -4,8 +4,15 @@
 Description=Setup PID folder for fit sync service
 
 [Service]
-Type=simple
-ExecStart=/usr/bin/install -o @@USER@@ -g root -m 755 -d /run/fit-sync
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/install -o root -g root -m 0755 -d /run/fit-sync
+ExecStart=/usr/bin/install -o root -g root -m 0700 -d /etc/fit-sync
+ExecStart=/usr/bin/install -o root -g root -m 0750 -d /var/lib/fit-sync
+ExecStart=/usr/bin/install -o root -g root -m 0750 -d /var/lib/fit-sync/FitSync
+ExecStart=/usr/bin/install -o root -g root -m 0750 -d /var/lib/fit-sync/RwgpsSync
+ExecStart=/usr/bin/install -o root -g root -m 0750 -d /var/lib/fit-sync/RwgpsSync/GPX
+ExecStart=/usr/bin/install -o root -g root -m 0750 -d /var/lib/fit-sync/RwgpsSync/Json
 Restart=no
 WorkingDirectory=/
 

@@ -44,9 +44,6 @@ ENDURAIN_LIBS=$(CURL_LIBS) $(JSONCPP_LIBS) $(SQLITE_LIBS)
 INSTALL=install
 SED=sed
 PREFIX=/usr/local
-USER=$(shell whoami)
-GROUP=$(firstword $(shell groups))
-HOME_DIR=$(HOME)
 
 ## Don't make the mount point the same as the volume label
 ## (e.g. /media/garmin), as systemd will attempt to automount it and will
@@ -58,7 +55,11 @@ GARMIN_MOUNT_POINT=/media/garmin-edge
 #### non serviceable parts bellow
 
 BINDIR=$(PREFIX)/libexec/fit-sync
-ETCDIR=$(PREFIX)/etc/fit-sync
+ETCDIR=/etc/fit-sync
+STATEDIR=/var/lib/fit-sync
+ARCHIVEDIR=$(STATEDIR)/FitSync
+RWGPSDIR=$(STATEDIR)/RwgpsSync
+RUNTIMEDIR=/run/fit-sync
 UDEVDIR=/etc/udev/rules.d
 SYSTEMDDIR=/etc/systemd/system
 
@@ -140,22 +141,28 @@ clean:
 	-rm rwgps-sync.service rwgps-sync-settings.json
 
 install: $(TARGETS)
-	mkdir --parents $(DESTDIR)$(BINDIR) || true
-	mkdir --parents $(DESTDIR)$(UDEVDIR) || true
-	mkdir --parents $(DESTDIR)$(ETCDIR) || true
-	mkdir --parents /media/garmin-edge || true
-	mkdir --parents /media/fr945 || true
-	mkdir --parents /media/fr965 || true
-	mkdir --parents /media/fenix7pro || true
-	mkdir --parents /media/edge540 || true
-	mkdir --parents /media/edge840 || true
-	mkdir --parents /media/bolt || true
+	$(INSTALL) -d -m 755 $(DESTDIR)$(BINDIR)
+	$(INSTALL) -d -m 755 $(DESTDIR)$(UDEVDIR)
+	$(INSTALL) -d -m 755 $(DESTDIR)$(SYSTEMDDIR)
+	$(INSTALL) -d -m 700 $(DESTDIR)$(ETCDIR)
+	$(INSTALL) -d -m 750 $(DESTDIR)$(STATEDIR)
+	$(INSTALL) -d -m 750 $(DESTDIR)$(ARCHIVEDIR)
+	$(INSTALL) -d -m 750 $(DESTDIR)$(RWGPSDIR)
+	$(INSTALL) -d -m 750 $(DESTDIR)$(RWGPSDIR)/GPX
+	$(INSTALL) -d -m 750 $(DESTDIR)$(RWGPSDIR)/Json
+	$(INSTALL) -d -m 755 $(DESTDIR)$(RUNTIMEDIR)
+	$(INSTALL) -d -m 755 $(DESTDIR)/media/garmin-edge
+	$(INSTALL) -d -m 755 $(DESTDIR)/media/fr945
+	$(INSTALL) -d -m 755 $(DESTDIR)/media/fr965
+	$(INSTALL) -d -m 755 $(DESTDIR)/media/fenix7pro
+	$(INSTALL) -d -m 755 $(DESTDIR)/media/edge540
+	$(INSTALL) -d -m 755 $(DESTDIR)/media/edge840
+	$(INSTALL) -d -m 755 $(DESTDIR)/media/bolt
 	$(INSTALL) --strip fit-sync-ant $(DESTDIR)$(BINDIR)
 	$(INSTALL) --strip fit-sync-usb $(DESTDIR)$(BINDIR)
 	$(INSTALL) -m 755 fit-sync-epo.py $(DESTDIR)$(BINDIR)/fit-sync-epo
 	$(INSTALL) -m 755 rwgps-sync.py $(DESTDIR)$(BINDIR)/rwgps-sync
-	# NOTE: everyone can read the settings file :-(
-	$(INSTALL) -m 644 rwgps-sync-settings.json $(DESTDIR)$(ETCDIR)/
+	$(INSTALL) -m 600 rwgps-sync-settings.json $(DESTDIR)$(ETCDIR)/
 	$(INSTALL) -m 755 mount-fr945.sh $(DESTDIR)$(BINDIR)/mount-fr945
 	$(INSTALL) -m 755 mount-fr965.sh $(DESTDIR)$(BINDIR)/mount-fr965
 	$(INSTALL) -m 755 mount-fenix7pro.sh $(DESTDIR)$(BINDIR)/mount-fenix7pro
@@ -184,6 +191,7 @@ install: $(TARGETS)
 	$(INSTALL) -m 644 sync-bolt.service $(DESTDIR)$(SYSTEMDDIR)
 	$(INSTALL) -m 644 rwgps-sync.service $(DESTDIR)$(SYSTEMDDIR)
 	$(INSTALL) -m 644 rwgps-sync.timer $(DESTDIR)$(SYSTEMDDIR)
+ifeq ($(strip $(DESTDIR)),)
 	systemctl daemon-reload
 	systemctl enable fit-sync-setup.service
 	systemctl enable rwgps-sync.timer
@@ -192,6 +200,7 @@ install: $(TARGETS)
 	# that use it systemctl enable fit-sync-ant.service
 	udevadm control --reload-rules
 	udevadm trigger --action=change # process any changes to the udev rules...
+endif
 
 -include $(OBJS:.o=.d)
 
@@ -204,12 +213,12 @@ install: $(TARGETS)
 	@$(SED) -e "s+@@PREFIX@@+$(PREFIX)+"		\
 		-e "s+@@BINDIR@@+$(BINDIR)+"		\
 		-e "s+@@ETCDIR@@+$(ETCDIR)+"		\
-		-e "s+@@HOME_DIR@@+$(HOME_DIR)+" 	\
-		-e "s+@@USER@@+$(USER)+"		\
-		-e "s+@@GROUP@@+$(GROUP)+"		\
 		-e "s+@@GARMIN_MOUNT_POINT@@+$(GARMIN_MOUNT_POINT)+" \
 		-e "s+@@RWGPS_SYNC_API_KEY@@+$(RWGPS_SYNC_API_KEY)+" \
 		-e "s+@@RWGPS_SYNC_USER_EMAIL@@+$(RWGPS_SYNC_USER_EMAIL)+" 	\
 		-e "s+@@RWGPS_SYNC_USER_PASSWORD@@+$(RWGPS_SYNC_USER_PASSWORD)+" \
-		-e "s+@@RWGPS_HOME_DIR@@+$(HOME_DIR)+" 	\
+		-e "s+@@STATE_DIR@@+$(STATEDIR)+" \
+		-e "s+@@ARCHIVE_DIR@@+$(ARCHIVEDIR)+" \
+		-e "s+@@RUNTIME_DIR@@+$(RUNTIMEDIR)+" \
+		-e "s+@@RWGPS_DIR@@+$(RWGPSDIR)+" \
 		$^ > $@

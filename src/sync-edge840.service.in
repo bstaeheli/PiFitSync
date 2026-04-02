@@ -12,5 +12,5 @@ PIDFile=/run/fit-sync/fit-sync-edge840.pid
 ExecStart=@@BINDIR@@/fit-sync-usb -p /run/fit-sync/fit-sync-edge840.pid -d .
 Restart=no
 WorkingDirectory=/media/edge840/Internal Storage/Garmin
-User=@@USER@@
-Group=@@GROUP@@
+User=root
+Group=root

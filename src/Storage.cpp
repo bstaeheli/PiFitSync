@@ -79,13 +79,13 @@ namespace FitSync
 
     std::string GetBaseStoragePath()
     {
-        if (g_BaseDirectory == "") Init();
+        Init();
         return g_BaseDirectory;
     }
 
     std::string GetDeviceStoragePath(unsigned device_serial)
     {
-        if (g_BaseDirectory == "") Init();
+        Init();
         std::ostringstream p;
         p << g_BaseDirectory << "/" << device_serial;
         std::string path = p.str();
@@ -95,7 +95,7 @@ namespace FitSync
 
     std::string GetFileStoragePath(unsigned device_serial, AntfsFileSubType t)
     {
-        if (g_BaseDirectory == "") Init();
+        Init();
         std::ostringstream p;
         p << g_BaseDirectory << '/' << device_serial << '/' << GetDirForFileType(t);
         std::string path = p.str();

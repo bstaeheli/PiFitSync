@@ -10,8 +10,8 @@ PIDFile=/run/fit-sync/fit-sync-ant.pid
 ExecStart=@@BINDIR@@/fit-sync-ant -d
 Restart=no
 WorkingDirectory=/
-User=@@USER@@
-Group=@@GROUP@@
+User=root
+Group=root
 
 [Install]
 WantedBy=multi-user.target

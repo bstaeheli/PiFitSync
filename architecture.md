@@ -16,8 +16,8 @@ through a generic pipeline:
 3. `on-mtp-added.sh` resolves the parent USB device, reads `idVendor`,
    `idProduct`, `busnum`, and `devnum`, and maps the device to a known
    `device_tag`
-4. The script stores runtime state in `/var/run/fit-sync/mtp-<device_tag>-device`
-   and `/var/run/fit-sync/mtp-<device_tag>-kname`
+4. The script stores runtime state in `/run/fit-sync/mtp-<device_tag>-device`
+   and `/run/fit-sync/mtp-<device_tag>-kname`
 5. The script starts `mount-<device_tag>.service` and `sync-<device_tag>.service`
 6. The mount service keeps `jmtpfs` running while the device is mounted
 7. The sync service runs `fit-sync-usb`
@@ -49,8 +49,8 @@ SUBSYSTEM=="usb", ACTION=="add", ATTR{interface}=="MTP", RUN+="/usr/local/libexe
 level up to the actual USB device, then identifies the supported device.
 If the device is known, it writes:
 
-- `/var/run/fit-sync/mtp-<device_tag>-kname`
-- `/var/run/fit-sync/mtp-<device_tag>-device`
+- `/run/fit-sync/mtp-<device_tag>-kname`
+- `/run/fit-sync/mtp-<device_tag>-device`
 
 and starts:
 
@@ -71,19 +71,19 @@ event:
 SUBSYSTEM=="usb", ACTION=="remove", RUN+="/usr/local/libexec/fit-sync/on-mtp-removed %k"
 ```
 
-`on-mtp-removed.sh` scans `/var/run/fit-sync/mtp-*-kname`, finds the matching
+`on-mtp-removed.sh` scans `/run/fit-sync/mtp-*-kname`, finds the matching
 device tag, stops the corresponding `mount-<device_tag>.service`, and removes
 the runtime state files for that device.
 
 ### Mount services
 
 Each supported MTP device has its own small mount wrapper script and systemd
-service. The wrapper reads `/var/run/fit-sync/mtp-<device_tag>-device` and
+service. The wrapper reads `/run/fit-sync/mtp-<device_tag>-device` and
 passes the bus/device pair to `jmtpfs` so the correct MTP device is mounted.
 
 Example: Fenix 7 Pro
 
-- `mount-fenix7pro.sh` reads `/var/run/fit-sync/mtp-fenix7pro-device`
+- `mount-fenix7pro.sh` reads `/run/fit-sync/mtp-fenix7pro-device`
 - `mount-fenix7pro.service` mounts the device on `/media/fenix7pro`
 - `ExecStop=/usr/bin/fusermount -u /media/fenix7pro` cleanly unmounts it
 
@@ -125,10 +125,10 @@ Its current behaviour is:
 5. If Endurain is enabled and the file type is `Activity` or `Monitoring`,
    attempt upload
 
-Local storage remains the primary output of the sync. The storage path is
-under the effective user's home directory:
+Local storage remains the primary output of the sync. The default archive path
+is system-owned:
 
-`$HOME/FitSync/<device_serial>/<type-directory>/`
+`/var/lib/fit-sync/FitSync/<device_serial>/<type-directory>/`
 
 Examples of current type directories include:
 
@@ -159,13 +159,13 @@ Current implemented behaviour:
 
 The current config file path is:
 
-`$HOME/.config/fit-sync/endurain.conf`
+`/etc/fit-sync/endurain.conf`
 
 The file must pass runtime validation before it is used:
 
 - regular file only
 - owned by the effective user
-- not readable by group or other
+- mode `0600`
 
 The expected keys are:
 
@@ -179,10 +179,14 @@ The expected keys are:
 
 Successful uploads are tracked in:
 
-`$HOME/FitSyncData/endurain-upload-state.db`
+`/var/lib/fit-sync/endurain-upload-state.db`
 
 This SQLite database is used to avoid re-uploading activities that already
 succeeded in a previous run.
+
+Refresh-token state is stored in:
+
+`/var/lib/fit-sync/endurain-auth-state.json`
 
 ### Endurain request flow
 
@@ -201,8 +205,14 @@ are correctly distinguished by file type.
 
 ## Build and install wiring
 
-The `Makefile` now builds and installs the Fenix 7 Pro service files and links
-`fit-sync-usb` with the libraries needed for Endurain support:
+The `Makefile` builds and installs service files under a root-managed contract:
+
+- config root: `/etc/fit-sync`
+- durable state root: `/var/lib/fit-sync`
+- archive root: `/var/lib/fit-sync/FitSync`
+- runtime root: `/run/fit-sync`
+
+It also links `fit-sync-usb` with the libraries needed for Endurain support:
 
 - `libcurl`
 - `jsoncpp`

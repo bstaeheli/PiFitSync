@@ -55,8 +55,8 @@ fi
 if [[ -z $device_tag ]]; then
    echo "$script_name: not a known device: $device_path, ignoring"
 else
-    echo $kernel_name > /var/run/fit-sync/mtp-$device_tag-kname
-    echo "$busnum,$devnum" > /var/run/fit-sync/mtp-$device_tag-device
+    echo $kernel_name > /run/fit-sync/mtp-$device_tag-kname
+    echo "$busnum,$devnum" > /run/fit-sync/mtp-$device_tag-device
     /usr/bin/systemctl start mount-$device_tag.service
     /usr/bin/systemctl start sync-$device_tag.service
 fi

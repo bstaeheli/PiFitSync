@@ -43,8 +43,8 @@ namespace FitSync
 
     void RemoveFile(const std::string &file_name);
 
-    /** Return the base path where user data is to be stored.  On Linux, this
-     * is the user's home directory.
+    /** Return the base path where PiFitSync durable state is stored.  The
+     * default contract uses a system-owned path rather than a user home.
      */
     std::string GetUserDataDir();
 

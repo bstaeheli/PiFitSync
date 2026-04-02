@@ -26,30 +26,31 @@ There is also support for downloading files using an ANT-FS USB stick, for
 older Garmin Devices that use this method.  In that case the download is
 initiated when the device comes in range of the Raspberry PI.
 
-## Installation an Setup
+## Installation and Setup
 
 ### Setup network shares on the Raspberry PI
 
-We will create two network shares.  A "FitFiles" read-only share accessible
-with the "pi" user and your password.  FIT files will become available on that
-share.  Another share, "PiDropbox" is a read-write share, that can be used to
-transfer files onto the Raspberry PI (it is mapped to the Dropbox folder
-inside the pi home folder).
+PiFitSync now uses a root-managed system-service layout. The canonical paths are:
+
+- `/etc/fit-sync` for configuration
+- `/var/lib/fit-sync` for durable state
+- `/var/lib/fit-sync/FitSync` for archived FIT files
+- `/run/fit-sync` for runtime state
+
+If you export the downloaded FIT files over the network, point your share at
+`/var/lib/fit-sync/FitSync` instead of a user home directory.
 
 To install samba run the following:
 
     sudo apt-get install samba samba-common-bin smbclient
 
-Setup a SAMBA password for the `pi` user, (can be different than the login
-password, but I like to keep them the same)
+Setup a SAMBA password for whichever account should access the exported share.
 
-    sudo smbpasswd -a pi
+    sudo smbpasswd -a YOUR_SHARE_USER
 
-To add exported shares for the Pi user, first create the directories to be
-shared:
+To add an exported share for the FIT archive, ensure the archive root exists:
 
-    mkdir ~/FitSync
-    mkdir ~/Dropbox
+    sudo install -d -o root -g root -m 0750 /var/lib/fit-sync/FitSync
 
 Edit `/etc/samba/smb.conf` to enable user shares with password authenticated
 users, add the following to the `[Global]` section (**NOTE** it is unclear why
@@ -62,19 +63,12 @@ Also add the following to the end of the same file (`/etc/samba/smb.conf`):
 
     [FitFiles]
             comment=FIT files downloaded from devices
-            valid users = pi
+                valid users = YOUR_SHARE_USER
             read only = yes
             browseable = yes
             follow symlinks = yes
             wide links = yes
-            path=/home/pi/FitSync
-
-    [PiDropbox]
-            comment=Dropbox for the pi user
-            valid users = pi
-            read only = no
-            browseable = yes
-            path=/home/pi/Dropbox
+                path=/var/lib/fit-sync/FitSync
 
 ### Install PiFitSync
 
@@ -93,51 +87,39 @@ Clone this repository on the Raspberry PI and run the following commands:
     make
     sudo make install
 
-#### Setup other directories
+#### Runtime directories
 
-The `Makefile` sets things up to mount garmin device file systems in the
-`/media/` folder and will arrange for the sync programs to download data from
-those folders into `~/FitSync`.  It is sometimes convenient to have access to
-those folders directly.
-
-Create symlinks so we can access device locations them from the PI home
-directory:
-
-    ln -s /media/garmin/GARMIN/ACTIVITY ~/fr920-activities
-    ln -s /media/garmin/GARMIN/NEWFILES ~/fr920-newfiles
-
-Create a symlink of the device name to the devices activities, so we can
-browse directly to "X:\0-ByName\fr920" and won't have to remember the device
-ID:
-
-    mkdir ~/FitSync/0-ByName
-    ### REPLACE with the real device serial number:
-    ln -s ~/FitSync/3916163708/Activities ~/FitSync/0-ByName/fr920
+`make install` provisions the canonical configuration, state, archive, and
+runtime directories. The setup service also recreates `/run/fit-sync` on boot
+and ensures the required `/etc/fit-sync` and `/var/lib/fit-sync` directories
+exist with the expected root-owned permissions.
 
 ### Configure Endurain upload
 
-Endurain upload is optional. If `~/.config/fit-sync/endurain.conf` does not
-exist, `fit-sync-usb` keeps the previous behavior and only copies FIT files to
-local storage.
+Endurain upload is optional. If `/etc/fit-sync/endurain.conf` does not exist,
+`fit-sync-usb` only copies FIT files to local storage.
 
 Create the config file with restrictive permissions:
 
-    mkdir -p ~/.config/fit-sync
-    chmod 700 ~/.config/fit-sync
-    cat > ~/.config/fit-sync/endurain.conf <<'EOF'
+    sudo install -d -o root -g root -m 0700 /etc/fit-sync
+    sudo tee /etc/fit-sync/endurain.conf > /dev/null <<'EOF'
     endurain_url=https://endurain.example
     endurain_username=your-user
     endurain_password=your-password
     endurain_enabled=true
     endurain_verify_tls=true
     EOF
-    chmod 600 ~/.config/fit-sync/endurain.conf
+    sudo chmod 600 /etc/fit-sync/endurain.conf
 
 Successful Activity and Monitoring FIT uploads are tracked in
-`~/FitSyncData/endurain-upload-state.db`. The state database directory is
+`/var/lib/fit-sync/endurain-upload-state.db`. The state database directory is
 created automatically when uploads are enabled. If the database is missing,
 unwritable or corrupt, uploads are disabled for that run and local FIT file
 copying continues.
+
+Refresh-token state is stored in `/var/lib/fit-sync/endurain-auth-state.json`.
+Run bootstrap and sync commands as root so the root-owned config and state
+files match the supported system-service model.
 
 ### Monitoring and Diagnosing faults
 

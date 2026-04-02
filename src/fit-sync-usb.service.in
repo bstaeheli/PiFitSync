@@ -10,5 +10,5 @@ PIDFile=/run/fit-sync/fit-sync-usb.pid
 ExecStart=@@BINDIR@@/fit-sync-usb -d .
 Restart=no
 WorkingDirectory=@@GARMIN_MOUNT_POINT@@/GARMIN
-User=@@USER@@
-Group=@@GROUP@@
+User=root
+Group=root

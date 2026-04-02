@@ -12,5 +12,5 @@ PIDFile=/run/fit-sync/fit-sync-fenix7pro.pid
 ExecStart=@@BINDIR@@/fit-sync-usb -p /run/fit-sync/fit-sync-fenix7pro.pid -d .
 Restart=no
 WorkingDirectory=/media/fenix7pro/Internal Storage/GARMIN
-User=@@USER@@
-Group=@@GROUP@@
+User=root
+Group=root

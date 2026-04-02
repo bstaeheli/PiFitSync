@@ -8,5 +8,5 @@ Type=simple
 ExecStart=@@BINDIR@@/fit-sync-epo -s REMOTESW/EPO.BIN
 Restart=no
 WorkingDirectory=@@GARMIN_MOUNT_POINT@@/GARMIN
-User=@@USER@@
-Group=@@GROUP@@
+User=root
+Group=root

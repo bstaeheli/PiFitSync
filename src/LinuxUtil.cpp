@@ -11,7 +11,6 @@
 #include <unistd.h>
 #include <errno.h>
 #include <string.h>
-#include <pwd.h>
 #include <syslog.h>
 #include <signal.h>
 
@@ -129,15 +128,11 @@ namespace FitSync
 
     std::string GetUserDataDir()
     {
-        const char *home = getenv("HOME");
-        if (! home) {
-            struct passwd *pw = getpwuid(getuid());
-            home = pw->pw_dir;
+        const char *state_root = getenv("FIT_SYNC_STATE_ROOT");
+        if (state_root != nullptr && state_root[0] != '\0') {
+            return std::string(state_root);
         }
-        if (! home) {
-            throw std::runtime_error("Cannot find suitable home directory");
-        }
-        return std::string(home);
+        return "/var/lib/fit-sync";
     }
 
     bool AquirePidLock(const char *pid_file_name)
