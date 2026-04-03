@@ -91,6 +91,34 @@ void EndurainUploadWorkflow::UploadAfterCopy(
             m_Callbacks.upload_file(file_path, file_name, access_token);
         }
     }
+    catch (const EndurainAuthExpiredException &) {
+        if (m_Callbacks.log_info) {
+            m_Callbacks.log_info("Endurain upload got 401, attempting token refresh");
+        }
+        try {
+            if (m_Callbacks.refresh) {
+                access_token = m_Callbacks.refresh();
+            }
+            else {
+                DisableUploadsForRun("Endurain auth expired and no refresh callback configured");
+                return;
+            }
+        }
+        catch (const std::exception &re) {
+            DisableUploadsForRun(std::string("Endurain token refresh failed after 401: ") + re.what());
+            return;
+        }
+
+        try {
+            if (m_Callbacks.upload_file) {
+                m_Callbacks.upload_file(file_path, file_name, access_token);
+            }
+        }
+        catch (const std::exception &e2) {
+            DisableUploadsForRun(std::string("Endurain upload failed after refresh retry: ") + e2.what());
+            return;
+        }
+    }
     catch (const std::exception &e) {
         if (m_Callbacks.log_error) {
             m_Callbacks.log_error(std::string("Endurain ") + type_name + " upload failed for " + file_name + ": " + e.what());

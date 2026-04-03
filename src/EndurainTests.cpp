@@ -20,6 +20,10 @@
 
 using namespace FitSync;
 
+namespace FitSync {
+std::string RefreshAccessTokenFromAuthState(const EndurainClient &client, const std::string &auth_state_path);
+}
+
 namespace {
 
 void Assert(bool condition, const std::string &message)
@@ -325,10 +329,16 @@ private:
 import socketserver
 import sys
 from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qs
 
 log_path = sys.argv[1]
 port_path = sys.argv[2]
 expected_file_name = sys.argv[3]
+
+upload_fail_401_count = 0
+refresh_count = 0
+current_access_token = "stub-token"
+current_refresh_token = "stub-refresh-token"
 
 def append_log(message):
     with open(log_path, "a", encoding="utf-8") as log_file:
@@ -340,18 +350,137 @@ class Handler(BaseHTTPRequestHandler):
         return
 
     def do_POST(self):
+        global upload_fail_401_count, refresh_count, current_access_token, current_refresh_token
         content_length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(content_length)
+        client_type = self.headers.get("X-Client-Type", "")
 
         if self.path == "/api/v1/auth/login":
-            payload = json.loads(body.decode("utf-8"))
-            if payload.get("username") != "stub-user" or payload.get("password") != "stub-password":
+            content_type = self.headers.get("Content-Type", "")
+            if "application/x-www-form-urlencoded" not in content_type:
+                self.send_response(415)
+                self.end_headers()
+                append_log("AUTH_WRONG_CONTENT_TYPE " + content_type)
+                return
+            if client_type != "mobile":
+                self.send_response(400)
+                self.end_headers()
+                append_log("AUTH_MISSING_CLIENT_TYPE")
+                return
+            params = parse_qs(body.decode("utf-8"))
+            username = params.get("username", [""])[0]
+            password = params.get("password", [""])[0]
+            if username not in ("stub-user", "stub-user-mfa") or password != "stub-password":
                 self.send_response(401)
                 self.end_headers()
                 append_log("AUTH_INVALID")
                 return
-            append_log("AUTH")
-            response_body = json.dumps({"access_token": "stub-token"}).encode("utf-8")
+            scope = params.get("scope", [""])[0]
+            if username == "stub-user-mfa":
+                append_log("AUTH_MFA_REQUIRED")
+                response_body = json.dumps({
+                    "mfa_required": True,
+                    "message": "MFA verification required",
+                    "username": username
+                }).encode("utf-8")
+            else:
+                append_log("AUTH scope=" + scope)
+                response_body = json.dumps({
+                    "access_token": current_access_token,
+                    "refresh_token": current_refresh_token,
+                    "session_id": "stub-session-id",
+                    "token_type": "bearer",
+                    "expires_in": 899,
+                    "refresh_token_expires_in": 604799
+                }).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(response_body)))
+            self.end_headers()
+            self.wfile.write(response_body)
+            return
+
+        if self.path == "/api/v1/auth/mfa/verify":
+            content_type = self.headers.get("Content-Type", "")
+            if "application/json" not in content_type:
+                self.send_response(415)
+                self.end_headers()
+                append_log("MFA_WRONG_CONTENT_TYPE")
+                return
+            if client_type != "mobile":
+                self.send_response(400)
+                self.end_headers()
+                append_log("MFA_MISSING_CLIENT_TYPE")
+                return
+            payload = json.loads(body.decode("utf-8"))
+            if payload.get("mfa_code") != "123456":
+                self.send_response(400)
+                self.end_headers()
+                append_log("MFA_INVALID_CODE")
+                return
+            append_log("MFA_VERIFY")
+            response_body = json.dumps({
+                "access_token": current_access_token,
+                "refresh_token": current_refresh_token,
+                "session_id": "stub-session-id",
+                "token_type": "bearer",
+                "expires_in": 899,
+                "refresh_token_expires_in": 604799
+            }).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(response_body)))
+            self.end_headers()
+            self.wfile.write(response_body)
+            return
+
+        if self.path == "/api/v1/auth/refresh":
+            if client_type != "mobile":
+                self.send_response(400)
+                self.end_headers()
+                append_log("REFRESH_MISSING_CLIENT_TYPE")
+                return
+            auth = self.headers.get("Authorization", "")
+            if not auth.startswith("Bearer "):
+                self.send_response(401)
+                self.end_headers()
+                append_log("REFRESH_NO_BEARER")
+                return
+            token = auth[len("Bearer "):]
+            if token == "missing-refresh-token":
+                refresh_count += 1
+                current_access_token = f"refreshed-token-{refresh_count}"
+                append_log("REFRESH_MISSING_REFRESH_TOKEN")
+                response_body = json.dumps({
+                    "access_token": current_access_token,
+                    "session_id": "stub-session-id",
+                    "token_type": "bearer",
+                    "expires_in": 899,
+                    "refresh_token_expires_in": 604799
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(response_body)))
+                self.end_headers()
+                self.wfile.write(response_body)
+                return
+            if token != current_refresh_token:
+                self.send_response(401)
+                self.end_headers()
+                append_log("REFRESH_INVALID_TOKEN")
+                return
+            refresh_count += 1
+            current_access_token = f"refreshed-token-{refresh_count}"
+            current_refresh_token = f"rotated-refresh-{refresh_count}"
+            append_log("REFRESH")
+            response_body = json.dumps({
+                "access_token": current_access_token,
+                "refresh_token": current_refresh_token,
+                "session_id": "stub-session-id",
+                "token_type": "bearer",
+                "expires_in": 899,
+                "refresh_token_expires_in": 604799
+            }).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(response_body)))
@@ -360,7 +489,25 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/api/v1/activities/create/upload":
-            if self.headers.get("Authorization") != "Bearer stub-token":
+            if client_type != "mobile":
+                self.send_response(400)
+                self.end_headers()
+                append_log("UPLOAD_MISSING_CLIENT_TYPE")
+                return
+            auth = self.headers.get("Authorization", "")
+            if not auth.startswith("Bearer "):
+                self.send_response(401)
+                self.end_headers()
+                append_log("UPLOAD_NO_AUTH")
+                return
+            token = auth[len("Bearer "):]
+            # Support test-controlled 401 via special expired token
+            if token == "expired-token":
+                self.send_response(401)
+                self.end_headers()
+                append_log("UPLOAD_401_EXPIRED")
+                return
+            if token != current_access_token:
                 self.send_response(401)
                 self.end_headers()
                 append_log("UPLOAD_INVALID_AUTH")
@@ -440,7 +587,11 @@ EndurainUploadWorkflowCallbacks MakeRealUploadCallbacks(
         store.MarkUploaded(record);
     };
     callbacks.authenticate = [&client]() {
-        return client.Authenticate();
+        EndurainAuthResult result = client.Authenticate();
+        if (result.mfa_required) {
+            throw std::runtime_error("MFA required");
+        }
+        return result.access_token;
     };
     callbacks.upload_file = [&client](const std::string &file_path, const std::string &file_name, const std::string &access_token) {
         client.UploadActivityFile(file_path, file_name, access_token);
@@ -488,6 +639,54 @@ void TestLoadEndurainConfigRejectsWorldReadableFile()
 
     std::remove(path.c_str());
     Assert(rejected, "world-readable config should be rejected");
+}
+
+void TestDefaultSystemPathContractIgnoresHomeDirectory()
+{
+    ScopedTempDir temp_dir;
+    ScopedEnvVar home_env("HOME", temp_dir.Path());
+
+    Assert(GetUserDataDir() == "/var/lib/fit-sync",
+        "default durable state root should not come from HOME");
+    Assert(GetDefaultEndurainConfigPath() == "/etc/fit-sync/endurain.conf",
+        "default Endurain config path mismatch");
+    Assert(GetDefaultEndurainStateDbPath() == "/var/lib/fit-sync/endurain-upload-state.db",
+        "default Endurain upload-state path mismatch");
+    Assert(GetDefaultEndurainAuthStatePath() == "/var/lib/fit-sync/endurain-auth-state.json",
+        "default Endurain auth-state path mismatch");
+}
+
+void TestDefaultEndurainConfigHonorsExplicitConfigRootOverride()
+{
+    ScopedTempDir temp_dir;
+    ScopedEnvVar home_env("HOME", temp_dir.Path() + "/home");
+    ScopedEnvVar config_root_env("FIT_SYNC_CONFIG_ROOT", temp_dir.Path() + "/etc/fit-sync");
+
+    const std::string config_path = temp_dir.Path() + "/etc/fit-sync/endurain.conf";
+    MakeDirectoryPath(temp_dir.Path() + "/etc/fit-sync");
+    {
+        std::ofstream out(config_path.c_str());
+        out << "endurain_url=https://endurain.example\n";
+        out << "endurain_username=test-user\n";
+        out << "endurain_password=secret\n";
+    }
+    ::chmod(config_path.c_str(), 0600);
+
+    const EndurainConfigLoadResult result = LoadDefaultEndurainConfig();
+    Assert(result.file_present, "override config path should be detected");
+    Assert(result.error_message.empty(), "override config path should load cleanly");
+    Assert(result.config.base_url == "https://endurain.example", "override config base URL mismatch");
+}
+
+void TestStoragePathHonorsExplicitStateRootOverride()
+{
+    ScopedTempDir temp_dir;
+    ScopedEnvVar home_env("HOME", temp_dir.Path() + "/home");
+    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
+
+    const std::string expected_base = temp_dir.Path() + "/var/lib/fit-sync/FitSync";
+    Assert(GetBaseStoragePath() == expected_base,
+        "archive root should honor explicit state-root override");
 }
 
 void TestUploadStateStoreDeduplicatesRecords()
@@ -573,6 +772,7 @@ void TestProcessParsedFitFileCopiesActivityAndMonitoringByDefault()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
+    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
     const Buffer fit_file = {0x01, 0x02, 0x03};
 
     const fit::FitFileId activity_fid = MakeFitFileId(111u, FST_ACTIVITY, 1700000000u);
@@ -595,6 +795,7 @@ void TestProcessParsedFitFileRoutesMonitoringUploadAndPreservesActivityUpload()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
+    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
     const Buffer fit_file = {0x0A, 0x0B, 0x0C};
     FakeUploadRuntime runtime;
     EndurainUploadWorkflow workflow(runtime.MakeCallbacks());
@@ -620,6 +821,7 @@ void TestProcessParsedFitFileDisabledEndurainStillCopiesMonitoring()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
+    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
     const Buffer fit_file = {0x10, 0x20};
     FakeUploadRuntime runtime;
     EndurainUploadWorkflow workflow(runtime.MakeCallbacks());
@@ -637,6 +839,7 @@ void TestUploadWorkflowAuthFailureDoesNotBlockLaterCopies()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
+    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
     const Buffer fit_file = {0x21, 0x22, 0x23};
     FakeUploadRuntime runtime;
     runtime.fail_authenticate = true;
@@ -723,6 +926,7 @@ void TestMonitoringUploadUsesRealHttpContractAndDeduplicatesAcrossRuns()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
+    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
     const std::string file_name = "MONITOR_HTTP.FIT";
     ScopedStubHttpServer server(file_name);
 
@@ -746,7 +950,7 @@ void TestMonitoringUploadUsesRealHttpContractAndDeduplicatesAcrossRuns()
             "first monitoring run should copy and upload");
     }
 
-    Assert(CountLinesWithPrefix(server.LogPath(), "AUTH") == 1,
+    Assert(CountLinesWithPrefix(server.LogPath(), "AUTH ") == 1,
         "first monitoring run should authenticate exactly once");
     Assert(CountLinesWithPrefix(server.LogPath(), "UPLOAD ") == 1,
         "first monitoring run should upload exactly once");
@@ -761,16 +965,547 @@ void TestMonitoringUploadUsesRealHttpContractAndDeduplicatesAcrossRuns()
             "second monitoring run should still copy locally");
     }
 
-    Assert(CountLinesWithPrefix(server.LogPath(), "AUTH") == 1,
+    Assert(CountLinesWithPrefix(server.LogPath(), "AUTH ") == 1,
         "second monitoring run should not re-authenticate after dedup hit");
     Assert(CountLinesWithPrefix(server.LogPath(), "UPLOAD ") == 1,
         "second monitoring run should not re-upload after dedup hit");
+}
+
+// TASK-012: Test form-encoded login returns tokens (non-MFA)
+void TestFormEncodedLoginReturnsTokens()
+{
+    const std::string file_name = "LOGIN_TEST.FIT";
+    ScopedStubHttpServer server(file_name);
+
+    EndurainConfig config;
+    config.base_url = server.BaseUrl();
+    config.username = "stub-user";
+    config.password = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+    EndurainAuthResult result = client.Authenticate();
+    Assert(!result.mfa_required, "non-MFA login should not require MFA");
+    Assert(!result.access_token.empty(), "login should return access token");
+    Assert(!result.refresh_token.empty(), "login should return refresh token");
+    Assert(!result.session_id.empty(), "login should return session id");
+    Assert(CountLinesWithPrefix(server.LogPath(), "AUTH scope=") == 1,
+        "login should be logged with scope");
+}
+
+// TASK-013: Test MFA bootstrap path end-to-end
+void TestAuthenticateThenVerifyMfaReturnsTokens()
+{
+    const std::string file_name = "MFA_TEST.FIT";
+    ScopedStubHttpServer server(file_name);
+
+    EndurainConfig config;
+    config.base_url = server.BaseUrl();
+    config.username = "stub-user-mfa";
+    config.password = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+    EndurainAuthResult auth_result = client.Authenticate();
+    Assert(auth_result.mfa_required, "MFA login should require MFA");
+    Assert(auth_result.username == "stub-user-mfa", "MFA login should echo username");
+
+    EndurainAuthResult mfa_result = client.VerifyMfa(auth_result.username, "123456");
+    Assert(!mfa_result.mfa_required, "MFA verify should not require further MFA");
+    Assert(!mfa_result.access_token.empty(), "MFA verify should return access token");
+    Assert(!mfa_result.refresh_token.empty(), "MFA verify should return refresh token");
+    Assert(CountLinesWithPrefix(server.LogPath(), "AUTH_MFA_REQUIRED") == 1,
+        "MFA login should be logged");
+    Assert(CountLinesWithPrefix(server.LogPath(), "MFA_VERIFY") == 1,
+        "MFA verify should be logged");
+}
+
+// TASK-014: Test refresh token returns rotated tokens
+void TestRefreshTokenReturnsRotatedTokens()
+{
+    const std::string file_name = "REFRESH_TEST.FIT";
+    ScopedStubHttpServer server(file_name);
+
+    EndurainConfig config;
+    config.base_url = server.BaseUrl();
+    config.username = "stub-user";
+    config.password = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+    EndurainAuthResult result = client.RefreshToken("stub-refresh-token");
+    Assert(!result.access_token.empty(), "refresh should return access token");
+    Assert(!result.refresh_token.empty(), "refresh should return refresh token");
+    Assert(result.access_token != "stub-token", "refresh should return a new access token");
+    Assert(result.refresh_token != "stub-refresh-token", "refresh should return a rotated refresh token");
+    Assert(CountLinesWithPrefix(server.LogPath(), "REFRESH") == 1,
+        "refresh should be logged");
+}
+
+void TestTryRefreshEndurainSessionWithoutAuthStateAllowsOnDemandLogin()
+{
+    ScopedTempDir temp_dir;
+    const std::string auth_state_path = temp_dir.Path() + "/endurain-auth-state.json";
+
+    EndurainConfig config;
+    config.base_url = "http://127.0.0.1:1";
+    config.username = "stub-user";
+    config.password = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+    EndurainStartupAuthResult result = TryRefreshEndurainSession(client, auth_state_path);
+
+    Assert(!result.refresh_attempted, "missing auth state should not attempt refresh");
+    Assert(result.password_login_allowed, "missing auth state should allow on-demand login");
+    Assert(result.access_token.empty(), "missing auth state should not produce an access token");
+}
+
+void TestTryRefreshEndurainSessionRefreshFailureRequiresRebootstrap()
+{
+    ScopedTempDir temp_dir;
+    const std::string file_name = "REFRESH_BLOCK_TEST.FIT";
+    ScopedStubHttpServer server(file_name);
+    const std::string auth_state_path = temp_dir.Path() + "/endurain-auth-state.json";
+
+    EndurainAuthState state;
+    state.refresh_token = "revoked-refresh-token";
+    state.session_id = "stub-session-id";
+    state.updated_at = "2026-04-02T12:00:00Z";
+    SaveAuthState(auth_state_path, state);
+
+    EndurainConfig config;
+    config.base_url = server.BaseUrl();
+    config.username = "stub-user";
+    config.password = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+    EndurainStartupAuthResult result = TryRefreshEndurainSession(client, auth_state_path);
+
+    Assert(result.refresh_attempted, "persisted auth state should trigger refresh attempt");
+    Assert(!result.password_login_allowed,
+        "failed refresh should block password fallback for unattended runs");
+    Assert(result.access_token.empty(), "failed refresh should not produce an access token");
+    Assert(result.message.find("--endurain-login") != std::string::npos,
+        "failed refresh should instruct the user to re-bootstrap");
+    Assert(CountLinesWithPrefix(server.LogPath(), "REFRESH_INVALID_TOKEN") == 1,
+        "failed refresh should hit the refresh endpoint once");
+}
+
+void TestTryRefreshEndurainSessionPersistsRotatedAuthState()
+{
+    ScopedTempDir temp_dir;
+    const std::string file_name = "REFRESH_STARTUP_SUCCESS.FIT";
+    ScopedStubHttpServer server(file_name);
+    const std::string auth_state_path = temp_dir.Path() + "/endurain-auth-state.json";
+
+    EndurainAuthState state;
+    state.refresh_token = "stub-refresh-token";
+    state.session_id = "bootstrap-session";
+    state.updated_at = "2026-04-02T12:00:00Z";
+    SaveAuthState(auth_state_path, state);
+
+    EndurainConfig config;
+    config.base_url = server.BaseUrl();
+    config.username = "stub-user";
+    config.password = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+    EndurainStartupAuthResult result = TryRefreshEndurainSession(client, auth_state_path);
+
+    Assert(result.refresh_attempted, "persisted auth state should trigger refresh attempt");
+    Assert(result.password_login_allowed, "successful refresh should keep password login available");
+    Assert(result.access_token == "refreshed-token-1", "startup refresh should return rotated access token");
+
+    EndurainAuthState loaded = LoadAuthState(auth_state_path);
+    Assert(loaded.refresh_token == "rotated-refresh-1", "startup refresh should persist rotated refresh token");
+    Assert(loaded.session_id == "stub-session-id", "startup refresh should persist session id");
+    Assert(!loaded.updated_at.empty(), "startup refresh should persist updated timestamp");
+}
+
+void TestRefreshAccessTokenFromAuthStatePersistsRotatedAuthState()
+{
+    ScopedTempDir temp_dir;
+    const std::string file_name = "REFRESH_CALLBACK_SUCCESS.FIT";
+    ScopedStubHttpServer server(file_name);
+    const std::string auth_state_path = temp_dir.Path() + "/endurain-auth-state.json";
+
+    EndurainAuthState state;
+    state.refresh_token = "stub-refresh-token";
+    state.session_id = "bootstrap-session";
+    state.updated_at = "2026-04-02T12:00:00Z";
+    SaveAuthState(auth_state_path, state);
+
+    EndurainConfig config;
+    config.base_url = server.BaseUrl();
+    config.username = "stub-user";
+    config.password = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+    const std::string access_token = RefreshAccessTokenFromAuthState(client, auth_state_path);
+    Assert(access_token == "refreshed-token-1", "refresh callback path should return rotated access token");
+
+    EndurainAuthState loaded = LoadAuthState(auth_state_path);
+    Assert(loaded.refresh_token == "rotated-refresh-1", "refresh callback path should persist rotated refresh token");
+    Assert(loaded.session_id == "stub-session-id", "refresh callback path should persist session id");
+    Assert(!loaded.updated_at.empty(), "refresh callback path should persist updated timestamp");
+}
+
+void TestRefreshAccessTokenFromAuthStateRejectsMissingRefreshToken()
+{
+    ScopedTempDir temp_dir;
+    const std::string file_name = "REFRESH_CALLBACK_MALFORMED.FIT";
+    ScopedStubHttpServer server(file_name);
+    const std::string auth_state_path = temp_dir.Path() + "/endurain-auth-state.json";
+
+    EndurainAuthState state;
+    state.refresh_token = "missing-refresh-token";
+    state.session_id = "bootstrap-session";
+    state.updated_at = "2026-04-02T12:00:00Z";
+    SaveAuthState(auth_state_path, state);
+
+    EndurainConfig config;
+    config.base_url = server.BaseUrl();
+    config.username = "stub-user";
+    config.password = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+
+    bool rejected = false;
+    try {
+        (void)RefreshAccessTokenFromAuthState(client, auth_state_path);
+    }
+    catch (const std::exception &e) {
+        rejected = std::string(e.what()).find("refresh token") != std::string::npos;
+    }
+
+    Assert(rejected, "missing rotated refresh token should be rejected");
+
+    EndurainAuthState loaded = LoadAuthState(auth_state_path);
+    Assert(loaded.refresh_token == "missing-refresh-token",
+        "malformed refresh response must not overwrite persisted refresh token");
+    Assert(CountLinesWithPrefix(server.LogPath(), "REFRESH_MISSING_REFRESH_TOKEN") == 1,
+        "malformed refresh response should hit the refresh endpoint once");
+}
+
+// TASK-015: Test 401-retry triggers refresh and succeeds
+void TestUpload401TriggersRefreshAndRetry()
+{
+    FakeUploadRuntime runtime;
+    int upload_call = 0;
+    runtime.MakeCallbacks(); // base setup
+
+    EndurainUploadWorkflowCallbacks callbacks;
+    callbacks.has_uploaded = [](const EndurainUploadRecord &) {
+        return false;
+    };
+    callbacks.authenticate = []() {
+        return std::string("initial-token");
+    };
+    callbacks.refresh = []() {
+        return std::string("refreshed-token");
+    };
+    callbacks.upload_file = [&upload_call](const std::string &, const std::string &, const std::string &) {
+        ++upload_call;
+        if (upload_call == 1) {
+            throw EndurainAuthExpiredException("HTTP 401");
+        }
+        // Second call succeeds
+    };
+    callbacks.mark_uploaded = [](const EndurainUploadRecord &) {};
+    callbacks.log_info = [](const std::string &) {};
+    callbacks.log_error = [](const std::string &) {};
+
+    EndurainUploadWorkflow workflow(callbacks);
+    workflow.enabled = true;
+
+    const fit::FitFileId fid = MakeFitFileId(888u, FST_ACTIVITY, 1700002000u);
+    workflow.UploadAfterCopy("/tmp/test.fit", fid, "test.fit");
+
+    Assert(upload_call == 2, "upload should be retried after 401");
+    Assert(!workflow.auth_blocked, "auth should not be blocked after successful retry");
+}
+
+// TASK-015: Test double 401 blocks auth
+void TestUploadDouble401BlocksAuth()
+{
+    EndurainUploadWorkflowCallbacks callbacks;
+    callbacks.has_uploaded = [](const EndurainUploadRecord &) {
+        return false;
+    };
+    callbacks.authenticate = []() {
+        return std::string("some-token");
+    };
+    callbacks.refresh = []() {
+        return std::string("refreshed-token");
+    };
+    callbacks.upload_file = [](const std::string &, const std::string &, const std::string &) {
+        throw EndurainAuthExpiredException("HTTP 401");
+    };
+    callbacks.mark_uploaded = [](const EndurainUploadRecord &) {};
+    callbacks.log_info = [](const std::string &) {};
+    callbacks.log_error = [](const std::string &) {};
+
+    EndurainUploadWorkflow workflow(callbacks);
+    workflow.enabled = true;
+
+    const fit::FitFileId fid = MakeFitFileId(889u, FST_ACTIVITY, 1700002100u);
+    workflow.UploadAfterCopy("/tmp/test.fit", fid, "test.fit");
+
+    Assert(workflow.auth_blocked, "auth should be blocked after double 401");
+    Assert(!workflow.enabled, "workflow should be disabled after double 401");
+}
+
+// TASK-016: Test auth-state persistence roundtrip
+void TestAuthStatePersistenceRoundtrip()
+{
+    ScopedTempDir temp_dir;
+    const std::string path = temp_dir.Path() + "/endurain-auth-state.json";
+
+    EndurainAuthState state;
+    state.refresh_token = "test-refresh-token";
+    state.session_id = "test-session-id";
+    state.updated_at = "2026-04-02T12:00:00Z";
+
+    SaveAuthState(path, state);
+
+    EndurainAuthState loaded = LoadAuthState(path);
+    Assert(loaded.refresh_token == "test-refresh-token", "refresh token should roundtrip");
+    Assert(loaded.session_id == "test-session-id", "session id should roundtrip");
+    Assert(loaded.updated_at == "2026-04-02T12:00:00Z", "updated_at should roundtrip");
+}
+
+// TASK-016: Test auth-state file permissions
+void TestAuthStateFilePermissions()
+{
+    ScopedTempDir temp_dir;
+    const std::string path = temp_dir.Path() + "/endurain-auth-state.json";
+
+    EndurainAuthState state;
+    state.refresh_token = "test-token";
+    state.session_id = "test-session";
+    state.updated_at = "2026-04-02T12:00:00Z";
+
+    SaveAuthState(path, state);
+
+    // Verify it's mode 0600
+    struct stat info;
+    Assert(::stat(path.c_str(), &info) == 0, "auth state file should exist");
+    Assert((info.st_mode & 0777) == 0600, "auth state file should be mode 0600");
+}
+
+// TASK-016: Test auth-state with wrong permissions is rejected
+void TestAuthStateWrongPermissionsRejected()
+{
+    ScopedTempDir temp_dir;
+    const std::vector<std::pair<std::string, mode_t> > invalid_modes = {
+        std::make_pair("world-readable", static_cast<mode_t>(0644)),
+        std::make_pair("group-writable", static_cast<mode_t>(0620)),
+        std::make_pair("owner-executable", static_cast<mode_t>(0700)),
+    };
+
+    for (std::vector<std::pair<std::string, mode_t> >::const_iterator it = invalid_modes.begin();
+         it != invalid_modes.end();
+         ++it) {
+        const std::string path = temp_dir.Path() + "/bad-perms-" + it->first + ".json";
+        {
+            std::ofstream out(path.c_str());
+            out << R"({"refresh_token":"tok","session_id":"sid","updated_at":"now"})";
+        }
+        ::chmod(path.c_str(), it->second);
+
+        bool rejected = false;
+        try {
+            (void)LoadAuthState(path);
+        }
+        catch (const std::exception &) {
+            rejected = true;
+        }
+        Assert(rejected, "auth state with non-0600 permissions should be rejected: " + it->first);
+    }
+}
+
+// TASK-016: Test missing auth-state file throws
+void TestMissingAuthStateFileThrows()
+{
+    bool thrown = false;
+    try {
+        (void)LoadAuthState("/nonexistent/path/auth-state.json");
+    }
+    catch (const std::exception &) {
+        thrown = true;
+    }
+    Assert(thrown, "missing auth state file should throw");
+}
+
+// TASK-017: Test that log callbacks never receive token material
+void TestNoTokenLogging()
+{
+    std::vector<std::string> log_messages;
+    const std::string secret_access = "super-secret-access-token-xyz";
+    const std::string secret_refresh = "super-secret-refresh-token-abc";
+
+    EndurainUploadWorkflowCallbacks callbacks;
+    callbacks.has_uploaded = [](const EndurainUploadRecord &) {
+        return false;
+    };
+    callbacks.authenticate = [&]() {
+        return secret_access;
+    };
+    callbacks.refresh = [&]() {
+        return secret_access;
+    };
+    callbacks.upload_file = [](const std::string &, const std::string &, const std::string &) {
+    };
+    callbacks.mark_uploaded = [](const EndurainUploadRecord &) {};
+    callbacks.log_info = [&log_messages](const std::string &msg) {
+        log_messages.push_back(msg);
+    };
+    callbacks.log_error = [&log_messages](const std::string &msg) {
+        log_messages.push_back(msg);
+    };
+
+    EndurainUploadWorkflow workflow(callbacks);
+    workflow.enabled = true;
+
+    const fit::FitFileId fid = MakeFitFileId(900u, FST_ACTIVITY, 1700003000u);
+    workflow.UploadAfterCopy("/tmp/test.fit", fid, "test.fit");
+
+    for (const auto &msg : log_messages) {
+        Assert(msg.find(secret_access) == std::string::npos,
+            "log message must not contain access token: " + msg);
+        Assert(msg.find(secret_refresh) == std::string::npos,
+            "log message must not contain refresh token: " + msg);
+    }
+}
+
+// TASK-017: Test that auth failure error messages don't contain token material
+void TestNoTokenInAuthFailureLogs()
+{
+    std::vector<std::string> log_messages;
+    const std::string secret_token = "leaked-secret-token-value";
+
+    EndurainUploadWorkflowCallbacks callbacks;
+    callbacks.has_uploaded = [](const EndurainUploadRecord &) {
+        return false;
+    };
+    callbacks.authenticate = [&]() {
+        return secret_token;
+    };
+    callbacks.refresh = [&]() -> std::string {
+        throw std::runtime_error("refresh failed");
+    };
+    callbacks.upload_file = [](const std::string &, const std::string &, const std::string &) {
+        throw EndurainAuthExpiredException("HTTP 401");
+    };
+    callbacks.mark_uploaded = [](const EndurainUploadRecord &) {};
+    callbacks.log_info = [&log_messages](const std::string &msg) {
+        log_messages.push_back(msg);
+    };
+    callbacks.log_error = [&log_messages](const std::string &msg) {
+        log_messages.push_back(msg);
+    };
+
+    EndurainUploadWorkflow workflow(callbacks);
+    workflow.enabled = true;
+
+    const fit::FitFileId fid = MakeFitFileId(901u, FST_ACTIVITY, 1700003100u);
+    workflow.UploadAfterCopy("/tmp/test.fit", fid, "test.fit");
+
+    for (const auto &msg : log_messages) {
+        Assert(msg.find(secret_token) == std::string::npos,
+            "error log must not contain token material: " + msg);
+    }
+}
+
+// TASK-018: Test ParseEndurainAuthResponse for non-MFA case
+void TestParseAuthResponseNonMfa()
+{
+    const std::string body = R"({
+        "access_token": "test-access",
+        "refresh_token": "test-refresh",
+        "session_id": "test-session",
+        "token_type": "bearer",
+        "expires_in": 899,
+        "refresh_token_expires_in": 604799
+    })";
+    EndurainAuthResult result = ParseEndurainAuthResponse(body);
+    Assert(!result.mfa_required, "non-MFA response should not set mfa_required");
+    Assert(result.access_token == "test-access", "access token mismatch");
+    Assert(result.refresh_token == "test-refresh", "refresh token mismatch");
+    Assert(result.session_id == "test-session", "session id mismatch");
+}
+
+// TASK-018: Test ParseEndurainAuthResponse for MFA-required case
+void TestParseAuthResponseMfaRequired()
+{
+    const std::string body = R"({
+        "mfa_required": true,
+        "message": "MFA verification required",
+        "username": "testuser"
+    })";
+    EndurainAuthResult result = ParseEndurainAuthResponse(body);
+    Assert(result.mfa_required, "MFA response should set mfa_required");
+    Assert(result.username == "testuser", "username mismatch");
+    Assert(result.access_token.empty(), "MFA-required should not return access token");
+}
+
+void TestValidateBootstrapAuthResultRequiresRefreshToken()
+{
+    EndurainAuthResult result;
+    result.access_token = "test-access";
+
+    bool thrown = false;
+    try {
+        ValidateBootstrapAuthResult(result);
+    }
+    catch (const std::exception &e) {
+        thrown = std::string(e.what()).find("refresh token") != std::string::npos;
+    }
+
+    Assert(thrown, "bootstrap validation should reject missing refresh token");
+}
+
+// TASK-018: Test auth-state save produces correct format
+void TestAuthStateSaveFormat()
+{
+    ScopedTempDir temp_dir;
+    const std::string path = temp_dir.Path() + "/auth-format-test.json";
+
+    EndurainAuthState state;
+    state.refresh_token = "fmt-refresh";
+    state.session_id = "fmt-session";
+    state.updated_at = "2026-04-02T00:00:00Z";
+
+    SaveAuthState(path, state);
+
+    const std::string content = ReadAllText(path);
+    Assert(content.find("\"refresh_token\"") != std::string::npos, "JSON should contain refresh_token key");
+    Assert(content.find("\"session_id\"") != std::string::npos, "JSON should contain session_id key");
+    Assert(content.find("\"updated_at\"") != std::string::npos, "JSON should contain updated_at key");
+    Assert(content.find("fmt-refresh") != std::string::npos, "JSON should contain refresh token value");
+}
+
+// TASK-018: Test FormatIso8601Now produces valid format
+void TestFormatIso8601Now()
+{
+    const std::string ts = FormatIso8601Now();
+    Assert(ts.size() == 20, "ISO-8601 timestamp should be 20 chars: " + ts);
+    Assert(ts[4] == '-' && ts[7] == '-' && ts[10] == 'T' && ts[13] == ':' && ts[16] == ':' && ts[19] == 'Z',
+        "ISO-8601 format mismatch: " + ts);
 }
 
 } // namespace
 
 int main()
 {
+    TestDefaultSystemPathContractIgnoresHomeDirectory();
+    TestDefaultEndurainConfigHonorsExplicitConfigRootOverride();
+    TestStoragePathHonorsExplicitStateRootOverride();
     TestParseEndurainConfigTextDefaults();
     TestLoadEndurainConfigRejectsWorldReadableFile();
     TestUploadStateStoreDeduplicatesRecords();
@@ -789,6 +1524,28 @@ int main()
     TestUploadWorkflowStateReadFailureDisablesLaterUploads();
     TestUploadWorkflowStateWriteFailureDisablesLaterUploads();
     TestMonitoringUploadUsesRealHttpContractAndDeduplicatesAcrossRuns();
+    // New tests for Plan 004
+    TestFormEncodedLoginReturnsTokens();
+    TestAuthenticateThenVerifyMfaReturnsTokens();
+    TestRefreshTokenReturnsRotatedTokens();
+    TestTryRefreshEndurainSessionWithoutAuthStateAllowsOnDemandLogin();
+    TestTryRefreshEndurainSessionRefreshFailureRequiresRebootstrap();
+    TestTryRefreshEndurainSessionPersistsRotatedAuthState();
+    TestUpload401TriggersRefreshAndRetry();
+    TestUploadDouble401BlocksAuth();
+    TestRefreshAccessTokenFromAuthStatePersistsRotatedAuthState();
+    TestRefreshAccessTokenFromAuthStateRejectsMissingRefreshToken();
+    TestAuthStatePersistenceRoundtrip();
+    TestAuthStateFilePermissions();
+    TestAuthStateWrongPermissionsRejected();
+    TestMissingAuthStateFileThrows();
+    TestNoTokenLogging();
+    TestNoTokenInAuthFailureLogs();
+    TestParseAuthResponseNonMfa();
+    TestParseAuthResponseMfaRequired();
+    TestValidateBootstrapAuthResultRequiresRefreshToken();
+    TestAuthStateSaveFormat();
+    TestFormatIso8601Now();
     std::cout << "Endurain tests passed\n";
     return 0;
 }

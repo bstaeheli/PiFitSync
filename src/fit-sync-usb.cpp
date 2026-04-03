@@ -4,6 +4,7 @@
 #include "FitFile.h"
 #include "UsbSyncWorkflow.h"
 
+#include <cstring>
 #include <memory>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -84,6 +85,7 @@ struct EndurainRunState {
     EndurainConfig config;
     std::unique_ptr<EndurainUploadStateStore> store;
     std::unique_ptr<EndurainClient> client;
+    std::string auth_state_path;
 
     EndurainRunState()
     {
@@ -95,7 +97,31 @@ struct EndurainRunState {
             store->MarkUploaded(record);
         };
         callbacks.authenticate = [this]() {
-            return client->Authenticate();
+            EndurainAuthResult result = client->Authenticate();
+            if (result.mfa_required) {
+                throw std::runtime_error("Endurain account requires MFA; run fit-sync-usb --endurain-login to bootstrap");
+            }
+            if (!result.refresh_token.empty()) {
+                EndurainAuthState state;
+                state.refresh_token = result.refresh_token;
+                state.session_id = result.session_id;
+                state.updated_at = FormatIso8601Now();
+                SaveAuthState(auth_state_path, state);
+            }
+            return result.access_token;
+        };
+        callbacks.refresh = [this]() -> std::string {
+            EndurainAuthState saved;
+            try {
+                saved = LoadAuthState(auth_state_path);
+            }
+            catch (...) {
+                throw std::runtime_error("No auth state available for refresh");
+            }
+            if (saved.refresh_token.empty()) {
+                throw std::runtime_error("No refresh token in auth state");
+            }
+            return RefreshAccessTokenFromAuthState(*client, auth_state_path);
         };
         callbacks.upload_file = [this](const std::string &file_path, const std::string &file_name, const std::string &access_token) {
             client->UploadActivityFile(file_path, file_name, access_token);
@@ -120,6 +146,7 @@ void InitializeEndurain()
 {
     auto run_state = std::make_unique<EndurainRunState>();
     const EndurainConfigLoadResult config_result = LoadDefaultEndurainConfig();
+    run_state->auth_state_path = GetDefaultEndurainAuthStatePath();
 
     if (!config_result.file_present) {
         g_EndurainRunState = std::move(run_state);
@@ -146,6 +173,23 @@ void InitializeEndurain()
     }
     catch (const std::exception &e) {
         LogError(std::string("Endurain uploads disabled for this run: ") + e.what());
+        g_EndurainRunState = std::move(run_state);
+        return;
+    }
+
+    const EndurainStartupAuthResult auth_result = TryRefreshEndurainSession(
+        *run_state->client,
+        run_state->auth_state_path);
+    if (!auth_result.access_token.empty()) {
+        run_state->workflow.access_token = auth_result.access_token;
+        LogInfo(auth_result.message);
+    }
+    else if (!auth_result.password_login_allowed) {
+        run_state->workflow.auth_blocked = true;
+        LogError(auth_result.message);
+    }
+    else if (!auth_result.message.empty()) {
+        LogInfo(auth_result.message);
     }
 
     g_EndurainRunState = std::move(run_state);
@@ -158,6 +202,7 @@ std::queue<std::string> g_DelayedDirs;
 // when true, all FIT files are copied, by default only Activity and Monitoring
 // FIT file types are copied.
 bool g_AllFiles = false;
+bool g_EnduranLogin = false;
 
 void ProcessFitFile(const std::string &path)
 {
@@ -231,8 +276,114 @@ void ScanDir(const std::string &dir)
 }
 
 
+int RunEndurainBootstrap()
+{
+    std::cout << "Endurain interactive login bootstrap\n";
+
+    EndurainConfigLoadResult config_result;
+    try {
+        config_result = LoadDefaultEndurainConfig();
+    }
+    catch (const std::exception &e) {
+        std::cerr << "Failed to load Endurain config: " << e.what() << "\n";
+        return 1;
+    }
+
+    if (!config_result.file_present) {
+        std::cerr << "Endurain config not found at " << GetDefaultEndurainConfigPath() << "\n";
+        return 1;
+    }
+    if (!config_result.error_message.empty()) {
+        std::cerr << "Endurain config error: " << config_result.error_message << "\n";
+        return 1;
+    }
+
+    EndurainClient client(config_result.config);
+    EndurainAuthResult auth_result;
+
+    std::cout << "Logging in to " << config_result.config.base_url << "...\n";
+    try {
+        auth_result = client.Authenticate();
+    }
+    catch (const std::exception &e) {
+        std::cerr << "Login failed: " << e.what() << "\n";
+        return 1;
+    }
+
+    if (auth_result.mfa_required) {
+        std::cout << "MFA verification required. Enter your MFA code: ";
+        std::cout.flush();
+        std::string mfa_code;
+        if (!std::getline(std::cin, mfa_code) || mfa_code.empty()) {
+            std::cerr << "No MFA code provided\n";
+            return 1;
+        }
+
+        // Trim whitespace from MFA code
+        while (!mfa_code.empty() && (mfa_code.back() == ' ' || mfa_code.back() == '\n' || mfa_code.back() == '\r')) {
+            mfa_code.pop_back();
+        }
+
+        std::string username = auth_result.username;
+        if (username.empty()) {
+            username = config_result.config.username;
+        }
+
+        try {
+            auth_result = client.VerifyMfa(username, mfa_code);
+        }
+        catch (const std::exception &e) {
+            std::cerr << "MFA verification failed: " << e.what() << "\n";
+            return 1;
+        }
+    }
+
+    try {
+        ValidateBootstrapAuthResult(auth_result);
+    }
+    catch (const std::exception &e) {
+        std::cerr << "Login failed: " << e.what() << "\n";
+        return 1;
+    }
+
+    const std::string auth_state_path = GetDefaultEndurainAuthStatePath();
+    EndurainAuthState state;
+    state.refresh_token = auth_result.refresh_token;
+    state.session_id = auth_result.session_id;
+    state.updated_at = FormatIso8601Now();
+
+    try {
+        SaveAuthState(auth_state_path, state);
+    }
+    catch (const std::exception &e) {
+        std::cerr << "Failed to save auth state: " << e.what() << "\n";
+        return 1;
+    }
+
+    std::cout << "Bootstrap complete. Auth state saved to " << auth_state_path << "\n";
+    std::cout << "Subsequent sync runs will use the refresh token for authentication.\n";
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    // Pre-parse --endurain-login before getopt
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--endurain-login") == 0) {
+            g_EnduranLogin = true;
+            // Remove from argv so getopt doesn't see it
+            for (int j = i; j < argc - 1; ++j) {
+                argv[j] = argv[j + 1];
+            }
+            --argc;
+            --i;
+        }
+    }
+
+    if (g_EnduranLogin) {
+        return RunEndurainBootstrap();
+    }
+
     int opt = 0;
     while ((opt = getopt(argc, argv, "p:dah")) != -1) {
         switch (opt) {

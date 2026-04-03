@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 
 struct sqlite3;
@@ -32,12 +33,54 @@ struct EndurainUploadRecord
     std::string file_name;
 };
 
+struct EndurainAuthResult
+{
+    std::string access_token;
+    std::string refresh_token;
+    std::string session_id;
+    bool mfa_required = false;
+    std::string username;
+};
+
+struct EndurainAuthState
+{
+    std::string refresh_token;
+    std::string session_id;
+    std::string updated_at;
+};
+
+struct EndurainStartupAuthResult
+{
+    bool refresh_attempted = false;
+    bool password_login_allowed = true;
+    std::string access_token;
+    std::string message;
+};
+
+class EndurainAuthExpiredException : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+
+class EndurainClient;
+
 EndurainConfig ParseEndurainConfigText(const std::string &content);
 EndurainConfig LoadEndurainConfig(const std::string &path);
 EndurainConfigLoadResult LoadDefaultEndurainConfig();
 std::string GetDefaultEndurainConfigPath();
 std::string GetDefaultEndurainStateDbPath();
+std::string GetDefaultEndurainAuthStatePath();
 std::string ParseEndurainAccessToken(const std::string &response_body);
+EndurainAuthResult ParseEndurainAuthResponse(const std::string &response_body);
+void ValidateBootstrapAuthResult(const EndurainAuthResult &result);
+
+void ValidateSecureFile(const std::string &path);
+EndurainAuthState LoadAuthState(const std::string &path);
+void SaveAuthState(const std::string &path, const EndurainAuthState &state);
+std::string FormatIso8601Now();
+std::string RefreshAccessTokenFromAuthState(const EndurainClient &client, const std::string &auth_state_path);
+EndurainStartupAuthResult TryRefreshEndurainSession(const EndurainClient &client, const std::string &auth_state_path);
 
 class EndurainUploadStateStore
 {
@@ -69,7 +112,9 @@ class EndurainClient
 public:
     explicit EndurainClient(const EndurainConfig &config);
 
-    std::string Authenticate() const;
+    EndurainAuthResult Authenticate() const;
+    EndurainAuthResult VerifyMfa(const std::string &username, const std::string &mfa_code) const;
+    EndurainAuthResult RefreshToken(const std::string &refresh_token) const;
     void UploadActivityFile(
         const std::string &file_path,
         const std::string &file_name,

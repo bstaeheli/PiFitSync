@@ -17,6 +17,7 @@ struct EndurainUploadWorkflowCallbacks
     std::function<bool(const EndurainUploadRecord &record)> has_uploaded;
     std::function<void(const EndurainUploadRecord &record)> mark_uploaded;
     std::function<std::string()> authenticate;
+    std::function<std::string()> refresh;
     std::function<void(const std::string &file_path, const std::string &file_name, const std::string &access_token)> upload_file;
     std::function<void()> on_disable;
     std::function<void(const std::string &message)> log_info;
