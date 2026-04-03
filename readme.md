@@ -135,3 +135,70 @@ files match the supported system-service model.
 ### Monitoring and Diagnosing faults
 
 The application will log its messages at `/var/log/syslog`
+
+## Docker / Docker Compose Deployment
+
+PiFitSync can run inside a Docker container on a server that has multiple
+Docker Compose services.  The Garmin device is still mounted on the **host**
+via `jmtpfs`; the container only sees the mounted filesystem via a bind mount.
+
+### Prerequisites on the host
+
+```
+sudo apt-get install jmtpfs
+```
+
+The existing udev rules (`99-fit-sync.rules`) and mount services
+(`mount-fenix7pro.service`) must be installed on the host.  Only the **sync**
+step moves into Docker; the mount step remains on the host.
+
+### Build the image
+
+From the repository root:
+
+```
+docker build -t fit-sync:latest .
+```
+
+### Integrate into your existing Docker Compose
+
+Copy the service definition from `docker/docker-compose.fit-sync.yml` into
+your own `docker-compose.yml`.  Adjust the `source` paths if your host layout
+differs.
+
+### Trigger on device connection
+
+Install the Docker-aware sync service instead of the native one:
+
+```
+sudo sed 's|@@COMPOSE_FILE@@|/path/to/your/docker-compose.yml|' \
+    docker/sync-fenix7pro-docker.service.in \
+    | sudo tee /etc/systemd/system/sync-fenix7pro.service
+sudo systemctl daemon-reload
+```
+
+The udev rule already starts `sync-fenix7pro.service` when a Fenix 7 Pro is
+detected; it will now call `docker compose run --rm fit-sync` instead of the
+native binary.
+
+### Persistent data
+
+| Host path | Container path | Purpose |
+|---|---|---|
+| `/var/lib/fit-sync` | `/var/lib/fit-sync` | FIT archive + Endurain state DB |
+| `/etc/fit-sync` | `/etc/fit-sync` (read-only) | Endurain credentials |
+| `/media/fenix7pro` | `/media/fenix7pro` (read-only) | Garmin MTP mount |
+
+The `/var/lib/fit-sync` directory is **not** managed inside the container.
+Create it on the host before first run:
+
+```
+sudo install -d -o root -g root -m 0750 /var/lib/fit-sync
+sudo install -d -o root -g root -m 0750 /var/lib/fit-sync/FitSync
+```
+
+### Supporting other devices
+
+Set the `FIT_SYNC_DEVICE` environment variable in the compose service to match
+the device mount point name (e.g. `fr965`, `edge540`).  Add a corresponding
+mount volume entry for that device's `/media/<device>` path.

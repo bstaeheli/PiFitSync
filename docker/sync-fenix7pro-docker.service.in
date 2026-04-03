@@ -1,0 +1,24 @@
+; -*- mode: conf -*-
+; Host-side systemd unit that triggers fit-sync-usb inside the Docker container.
+; Install alongside the existing mount-fenix7pro.service to replace the native
+; sync-fenix7pro.service when running in Docker mode.
+;
+; Install:
+;   sudo install -m 644 sync-fenix7pro-docker.service /etc/systemd/system/
+;   sudo systemctl daemon-reload
+;
+; The udev rule (99-fit-sync.rules) starts this unit via on-mtp-added.sh.
+; Update the COMPOSE_FILE path to match your compose file location.
+
+[Unit]
+Description=Sync Fenix 7 Pro FIT files (Docker)
+After=mount-fenix7pro.service
+Requires=mount-fenix7pro.service
+
+[Service]
+Type=oneshot
+Environment=COMPOSE_FILE=@@COMPOSE_FILE@@
+ExecStart=/usr/bin/docker compose -f ${COMPOSE_FILE} run --rm fit-sync
+Restart=no
+User=root
+Group=root
