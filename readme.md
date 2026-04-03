@@ -160,6 +160,49 @@ From the repository root:
 docker build -t fit-sync:latest .
 ```
 
+### Non-root operation
+
+The container starts as root and drops to a non-root UID/GID via `gosu` in
+the entrypoint.  The target UID/GID is set via environment variables in
+`docker-compose.yml` — no image rebuild is needed to change them.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `FIT_SYNC_UID` | `1000` | UID the binary runs as |
+| `FIT_SYNC_GID` | `1000` | GID the binary runs as |
+
+The `fit-sync-usb` binary enforces that configuration and state files are
+owned by the effective UID of the process (`st_uid == geteuid()` with mode
+`0600`).  **If host-side files are not owned by the container UID, the sync
+will fail with a clear permission error.**
+
+#### Choosing a UID
+
+The default UID/GID is `1000:1000`.  If another user on the host already uses
+UID 1000, set `FIT_SYNC_UID` and `FIT_SYNC_GID` to different values in the
+`environment:` block of `docker-compose.yml`.
+
+#### Migrating an existing deployment
+
+`make install` provisions host directories as root.  Before running the new
+image you must transfer ownership to the target UID:
+
+```
+sudo chown -R <uid>:<gid> /var/lib/fit-sync /etc/fit-sync
+```
+
+Existing Endurain state files are root-owned with mode `0600` and need
+explicit migration:
+
+```
+sudo chown <uid>:<gid> /var/lib/fit-sync/endurain-auth-state.json \
+    /var/lib/fit-sync/endurain-upload-state.db
+```
+
+> **Warning** — skipping the `chown` step will cause `fit-sync-usb` to exit
+> immediately with a `ValidateConfigFile` or `ValidateSecureFile` error on the
+> first sync attempt after upgrade.
+
 ### Integrate into your existing Docker Compose
 
 Copy the service definition from `docker/docker-compose.fit-sync.yml` into
@@ -190,11 +233,13 @@ native binary.
 | `/media/fenix7pro` | `/media/fenix7pro` (read-only) | Garmin MTP mount |
 
 The `/var/lib/fit-sync` directory is **not** managed inside the container.
-Create it on the host before first run:
+Create it on the host before first run and set ownership to the target UID
+(default 1000):
 
 ```
 sudo install -d -o root -g root -m 0750 /var/lib/fit-sync
 sudo install -d -o root -g root -m 0750 /var/lib/fit-sync/FitSync
+sudo chown -R <uid>:<gid> /var/lib/fit-sync /etc/fit-sync
 ```
 
 ### Supporting other devices

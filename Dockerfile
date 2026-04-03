@@ -24,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libcurl4t64 \
         libjsoncpp26 \
         libsqlite3-0 \
+        gosu \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/fit-sync-usb /usr/local/libexec/fit-sync/fit-sync-usb

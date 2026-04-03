@@ -1,10 +1,16 @@
 # fit-sync service definition — add this to your existing docker-compose.yml.
 #
+# The image starts as root and drops to FIT_SYNC_UID:FIT_SYNC_GID via gosu in
+# the entrypoint — no rebuild needed to change the runtime UID.  Host
+# bind-mounted paths /var/lib/fit-sync and /etc/fit-sync must be owned by that
+# UID/GID — see readme.md for the migration procedure.
+#
 # Prerequisites on the host:
 #   - jmtpfs must be installed (apt-get install jmtpfs)
 #   - The Garmin device must be mounted by the host before this container runs
 #     (the existing udev + systemd mount services handle this)
 #   - /etc/fit-sync/endurain.conf must exist on the host (mode 0600)
+#   - Host paths must be owned by FIT_SYNC_UID (default 1000) — see readme.md
 #
 # Triggering:
 #   The host-side systemd unit docker/sync-fenix7pro-docker.service.in
@@ -24,7 +30,9 @@ services:
     image: fit-sync:latest
     restart: "no"
     environment:
-      - FIT_SYNC_DEVICE=fenix7pro
+      FIT_SYNC_DEVICE: "fenix7pro"  # match your device label in /media/
+      FIT_SYNC_UID: "1000"           # UID that owns /var/lib/fit-sync and /etc/fit-sync
+      FIT_SYNC_GID: "1000"           # GID that owns /var/lib/fit-sync and /etc/fit-sync
     volumes:
       # MTP filesystem mounted by the host — read-only inside the container.
       # The source path must match FIT_SYNC_DEVICE above. To support a different
