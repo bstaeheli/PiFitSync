@@ -122,8 +122,7 @@ Its current behaviour is:
 3. Extract FIT metadata from `FileId`
 4. Copy the file into local storage based on device serial number and FIT file
    type
-5. If Endurain is enabled and the file type is `Activity` or `Monitoring`,
-   attempt upload
+5. If Endurain is enabled and the file type is `Activity`, attempt upload
 
 Local storage remains the primary output of the sync. The default archive path
 is system-owned:
@@ -151,9 +150,15 @@ Current implemented behaviour:
 
 - Endurain integration is disabled when the config file is missing
 - Local copy always remains the first-class output
-- `Activity` and `Monitoring` FIT files are uploaded
+- `Activity` FIT files are uploaded to Endurain via the activity endpoint
+- Monitor FIT files are copied locally; steps and sleep data are parsed and
+  uploaded to Endurain via `POST /api/v1/health/steps` and
+  `POST /api/v1/health/sleep`; health uploads are deduplicated in a separate
+  SQLite table
 - Upload failure does not block the local copy or the rest of the sync run
 - Successfully uploaded files are deduplicated through a local SQLite DB
+- At startup, any phantom Monitor dedup records left over from earlier versions
+  are automatically purged from the state DB
 
 ### Endurain configuration
 
@@ -191,7 +196,7 @@ Refresh-token state is stored in:
 ### Endurain request flow
 
 When Endurain is enabled, `fit-sync-usb` does the following for each newly
-copied `Activity` or `Monitoring` FIT file:
+copied `Activity` FIT file:
 
 1. Check the SQLite state DB to see whether this file was already uploaded
 2. Authenticate against `POST /api/v1/auth/login`
@@ -199,9 +204,20 @@ copied `Activity` or `Monitoring` FIT file:
 4. Upload the FIT file to `POST /api/v1/activities/create/upload`
 5. Mark the upload as successful in the SQLite DB only after HTTP success
 
+For each newly copied `Monitor` FIT file, `fit-sync-usb` additionally:
+
+1. Parses GMN 21 records to aggregate step deltas (activity type 54 only)
+2. Parses GMN 407 records for the nightly sleep summary
+3. Parses GMN 408 records for individual sleep stage segments
+4. Checks `endurain_health_uploads` for prior uploads of the same date
+5. Posts step count to `POST /api/v1/health/steps` (if not already uploaded)
+6. Posts sleep data to `POST /api/v1/health/sleep` (if not already uploaded)
+7. Marks each upload in `endurain_health_uploads` (keyed by serial + type + date)
+
 The dedup identity covers `device_serial`, `fit_time_created`, `fit_file_type`,
-and `file_name`, so Activity and Monitoring records with identical metadata
-are correctly distinguished by file type.
+and `file_name`. At startup, any legacy Monitor dedup records (from earlier
+versions that mistakenly uploaded Monitor files to the activity endpoint) are
+automatically purged.
 
 ## Build and install wiring
 

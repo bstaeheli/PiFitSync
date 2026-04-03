@@ -14,7 +14,7 @@ namespace FitSync
 
     inline bool IsEndurainUploadEligible(AntfsFileSubType t)
     {
-        return t == FST_ACTIVITY || IsMonitoringFileType(t);
+        return t == FST_ACTIVITY;
     }
 
     inline const char *FileTypeName(AntfsFileSubType t)

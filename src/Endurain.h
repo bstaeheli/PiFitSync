@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <ctime>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 struct sqlite3;
 
@@ -31,6 +33,35 @@ struct EndurainUploadRecord
     std::uint32_t fit_time_created;
     int fit_file_type;
     std::string file_name;
+};
+
+/** A single sleep stage segment for the health sleep POST request. */
+struct HealthSleepStage
+{
+    std::string stage_type;       // "DEEP" or "REM"
+    std::string start_time_gmt;   // ISO-8601 UTC datetime
+    std::string end_time_gmt;     // ISO-8601 UTC datetime
+    int         duration_seconds = 0;
+};
+
+/** Request body for POST /api/v1/health/steps. */
+struct HealthStepsRequest
+{
+    std::string date;             // YYYY-MM-DD
+    int         steps = 0;
+    std::string source;           // "garmin"
+};
+
+/** Request body for POST /api/v1/health/sleep. */
+struct HealthSleepRequest
+{
+    std::string date;                   // YYYY-MM-DD, night-of (date of sleep start)
+    std::string sleep_start_time_gmt;   // ISO-8601 UTC
+    std::string sleep_end_time_gmt;     // ISO-8601 UTC
+    int         total_sleep_seconds = 0;
+    int         deep_sleep_seconds  = 0;
+    std::vector<HealthSleepStage> sleep_stages;
+    std::string source;                 // "garmin"
 };
 
 struct EndurainAuthResult
@@ -79,6 +110,8 @@ void ValidateSecureFile(const std::string &path);
 EndurainAuthState LoadAuthState(const std::string &path);
 void SaveAuthState(const std::string &path, const EndurainAuthState &state);
 std::string FormatIso8601Now();
+std::string FormatIso8601Utc(std::time_t t);
+std::string FormatDateUtc(std::time_t t);
 std::string RefreshAccessTokenFromAuthState(const EndurainClient &client, const std::string &auth_state_path);
 EndurainStartupAuthResult TryRefreshEndurainSession(const EndurainClient &client, const std::string &auth_state_path);
 
@@ -98,6 +131,10 @@ public:
 
     bool HasUploaded(const EndurainUploadRecord &record) const;
     void MarkUploaded(const EndurainUploadRecord &record);
+    void PurgeMonitoringRecords();
+
+    bool HasHealthUpload(unsigned device_serial, const std::string &type, const std::string &date) const;
+    void MarkHealthUploaded(unsigned device_serial, const std::string &type, const std::string &date);
 
 private:
     explicit EndurainUploadStateStore(sqlite3 *db);
@@ -119,6 +156,8 @@ public:
         const std::string &file_path,
         const std::string &file_name,
         const std::string &access_token) const;
+    void PostHealthSteps(const HealthStepsRequest &req, const std::string &access_token) const;
+    void PostHealthSleep(const HealthSleepRequest &req, const std::string &access_token) const;
 
 private:
     EndurainConfig m_Config;

@@ -111,15 +111,26 @@ Create the config file with restrictive permissions:
     EOF
     sudo chmod 600 /etc/fit-sync/endurain.conf
 
-Successful Activity and Monitoring FIT uploads are tracked in
+Successful Activity FIT uploads are tracked in
 `/var/lib/fit-sync/endurain-upload-state.db`. The state database directory is
 created automatically when uploads are enabled. If the database is missing,
 unwritable or corrupt, uploads are disabled for that run and local FIT file
 copying continues.
 
+Monitor FIT files (steps, sleep, heart rate) are copied to local storage.
+Steps and sleep data are also parsed from Monitor FIT files and uploaded to
+Endurain via `POST /api/v1/health/steps` and `POST /api/v1/health/sleep`.
+Successfully uploaded health records are deduplicated in a separate SQLite
+table to avoid re-sending data across runs.
+
 Refresh-token state is stored in `/var/lib/fit-sync/endurain-auth-state.json`.
 Run bootstrap and sync commands as root so the root-owned config and state
 files match the supported system-service model.
+
+**After upgrading**, re-run the bootstrap to obtain a token with the
+`health:write` scope (required for health data upload):
+
+    sudo fit-sync-usb --endurain-login
 
 ### Monitoring and Diagnosing faults
 

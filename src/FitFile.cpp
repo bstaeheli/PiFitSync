@@ -401,7 +401,10 @@ enum GlobalMessageNumber
 {
     GMN_FILE_ID = 0,
     GMN_FILE_CREATOR = 49,
-    GMN_TIMESTAMP_CORRELATION = 162
+    GMN_TIMESTAMP_CORRELATION = 162,
+    GMN_MONITORING = 21,
+    GMN_SLEEP_SUMMARY = 407,
+    GMN_SLEEP_STAGE = 408
 };
 
 
@@ -510,6 +513,120 @@ void FitFileCreatorBuilder::MessageDone()
 }
 
 
+
+// .................................................. FitMonitoringStepBuilder ....
+
+class FitMonitoringStepBuilder : public MessageBuilder
+{
+public:
+    FitMonitoringStepBuilder(FitBuilder *b);
+    void ProcessValue(int fieldNum, TypePtr value) override;
+    void MessageDone() override;
+
+private:
+    FitMonitoringStep m_Message;
+    FitBuilder *m_Builder;
+};
+
+FitMonitoringStepBuilder::FitMonitoringStepBuilder(FitBuilder *b)
+    : m_Builder(b)
+{
+}
+
+void FitMonitoringStepBuilder::ProcessValue(int fieldNum, TypePtr value)
+{
+    const FitTypeBase &v = *value.get();
+    switch (fieldNum) {
+    case 0:   m_Message.ActivityType = CastAs<FitUint8>(v); break;
+    case 2:   m_Message.StepDelta = CastAs<FitUint32>(v); break;
+    case 253: m_Message.Timestamp = fit_epoch + CastAs<FitUint32>(v); break;
+    }
+}
+
+void FitMonitoringStepBuilder::MessageDone()
+{
+    if (m_Builder)
+        m_Builder->OnFitMonitoringStep(m_Message);
+}
+
+
+// .................................................... FitSleepSummaryBuilder ....
+
+class FitSleepSummaryBuilder : public MessageBuilder
+{
+public:
+    FitSleepSummaryBuilder(FitBuilder *b);
+    void ProcessValue(int fieldNum, TypePtr value) override;
+    void MessageDone() override;
+
+private:
+    FitSleepSummary m_Message;
+    FitBuilder *m_Builder;
+};
+
+FitSleepSummaryBuilder::FitSleepSummaryBuilder(FitBuilder *b)
+    : m_Builder(b)
+{
+}
+
+void FitSleepSummaryBuilder::ProcessValue(int fieldNum, TypePtr value)
+{
+    const FitTypeBase &v = *value.get();
+    switch (fieldNum) {
+    case 1:   m_Message.TotalMinutes = CastAs<FitUint16>(v); break;
+    case 2:   m_Message.DeepMinutes  = CastAs<FitUint16>(v); break;
+    case 7:   m_Message.SleepEnd     = fit_epoch + CastAs<FitUint32>(v); break;
+    case 253: m_Message.SleepStart   = fit_epoch + CastAs<FitUint32>(v); break;
+    }
+}
+
+void FitSleepSummaryBuilder::MessageDone()
+{
+    if (m_Builder)
+        m_Builder->OnFitSleepSummary(m_Message);
+}
+
+
+// ..................................................... FitSleepStageBuilder ....
+
+class FitSleepStageBuilder : public MessageBuilder
+{
+public:
+    FitSleepStageBuilder(FitBuilder *b);
+    void ProcessValue(int fieldNum, TypePtr value) override;
+    void MessageDone() override;
+
+private:
+    FitSleepStage m_Message;
+    FitUint16     m_Field1;   // used as NA-marker filter (65535 = valid stage record)
+    FitBuilder   *m_Builder;
+};
+
+FitSleepStageBuilder::FitSleepStageBuilder(FitBuilder *b)
+    : m_Builder(b)
+{
+}
+
+void FitSleepStageBuilder::ProcessValue(int fieldNum, TypePtr value)
+{
+    const FitTypeBase &v = *value.get();
+    switch (fieldNum) {
+    case 0:   m_Message.StageType       = CastAs<FitUint8>(v); break;
+    case 1:   m_Field1                  = CastAs<FitUint16>(v); break;
+    case 2:   m_Message.DurationMinutes = CastAs<FitUint16>(v); break;
+    case 253: m_Message.Timestamp       = fit_epoch + CastAs<FitUint32>(v); break;
+    }
+}
+
+void FitSleepStageBuilder::MessageDone()
+{
+    // Only emit if field_1 is the uint16 NA marker (0xFFFF = 65535).
+    // Records with a valid field_1 are daily summaries, not sleep stages.
+    if (m_Builder && m_Field1.isNA())
+        m_Builder->OnFitSleepStage(m_Message);
+}
+
+
 
 // .............................................. MessageBuilderFactory ....
 
@@ -540,8 +657,11 @@ MessageBuilderFactory::BuilderPtr MessageBuilderFactory::MakeBuilder(unsigned gl
 {
     BuilderPtr builder;
     switch (global_message) {
-    case GMN_FILE_ID: builder = std::make_unique<FitFileIdBuilder>(m_Builder); break;
-    case GMN_FILE_CREATOR: builder = std::make_unique<FitFileCreatorBuilder>(m_Builder); break;
+    case GMN_FILE_ID:       builder = std::make_unique<FitFileIdBuilder>(m_Builder); break;
+    case GMN_FILE_CREATOR:  builder = std::make_unique<FitFileCreatorBuilder>(m_Builder); break;
+    case GMN_MONITORING:    builder = std::make_unique<FitMonitoringStepBuilder>(m_Builder); break;
+    case GMN_SLEEP_SUMMARY: builder = std::make_unique<FitSleepSummaryBuilder>(m_Builder); break;
+    case GMN_SLEEP_STAGE:   builder = std::make_unique<FitSleepStageBuilder>(m_Builder); break;
     }
     return builder;
 }
@@ -721,11 +841,11 @@ void FitReader::BuildMessage(const MessageDef &mdef, uint32_t timestamp)
             builder->ProcessArrayValue (i->Number, v);
         } else {
             auto v = ReadValue (i->BaseType, *m_DataBuffer);
-            builder->ProcessValue (i->Number, std::move(v));
             if (i->Number == 253) {
                 timestamp_seen = true;
                 m_Timestamp = CastAs<FitUint32>(*v);
             }
+            builder->ProcessValue (i->Number, std::move(v));
         }
     }
     if (! timestamp_seen) {
@@ -881,6 +1001,21 @@ void FitBuilder::OnFitFileId(const FitFileId &)
 }
 
 void FitBuilder::OnFitFileCreator (const FitFileCreator &)
+{
+    // empty
+}
+
+void FitBuilder::OnFitMonitoringStep(const FitMonitoringStep &)
+{
+    // empty
+}
+
+void FitBuilder::OnFitSleepSummary(const FitSleepSummary &)
+{
+    // empty
+}
+
+void FitBuilder::OnFitSleepStage(const FitSleepStage &)
 {
     // empty
 }

@@ -267,6 +267,51 @@ CurlResponse PerformJsonPost(const EndurainConfig &config, const std::string &ur
     return response;
 }
 
+CurlResponse PerformJsonPost(
+    const EndurainConfig &config,
+    const std::string &url,
+    const std::string &body,
+    const std::string &access_token)
+{
+    static CurlGlobalInit g_CurlGlobalInit;
+
+    CURL *curl = curl_easy_init();
+    if (curl == nullptr) {
+        throw std::runtime_error("curl_easy_init failed");
+    }
+
+    CurlResponse response;
+    curl_slist *headers = nullptr;
+    const std::string auth_header = "Authorization: Bearer " + access_token;
+    headers = curl_slist_append(headers, auth_header.c_str());
+    headers = curl_slist_append(headers, "Content-Type: application/json");
+    headers = curl_slist_append(headers, "Accept: application/json");
+    headers = curl_slist_append(headers, "X-Client-Type: mobile");
+
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 300L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &CurlWriteCallback);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response.body);
+    ConfigureCurlTls(curl, config.verify_tls);
+
+    const CURLcode rc = curl_easy_perform(curl);
+    if (rc != CURLE_OK) {
+        curl_slist_free_all(headers);
+        curl_easy_cleanup(curl);
+        throw std::runtime_error(curl_easy_strerror(rc));
+    }
+
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.status_code);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    return response;
+}
+
 CurlResponse PerformFormPost(const EndurainConfig &config, const std::string &url, const std::string &form_body)
 {
     static CurlGlobalInit g_CurlGlobalInit;
@@ -365,7 +410,7 @@ std::string BuildFormBody(const EndurainConfig &config)
     }
     std::string body = "username=" + UrlEncode(curl, config.username)
         + "&password=" + UrlEncode(curl, config.password)
-        + "&scope=activities%3Awrite";
+        + "&scope=activities%3Awrite+health%3Awrite";
     curl_easy_cleanup(curl);
     return body;
 }
@@ -771,7 +816,13 @@ void EndurainUploadStateStore::EnsureSchema()
         "fit_file_type integer not null," \
         "file_name text not null," \
         "uploaded_at integer not null default (strftime('%s', 'now'))," \
-        "primary key(device_serial, fit_time_created, fit_file_type, file_name))";
+        "primary key(device_serial, fit_time_created, fit_file_type, file_name));"
+        "create table if not exists endurain_health_uploads(" \
+        "device_serial integer not null," \
+        "health_type text not null," \
+        "date text not null," \
+        "uploaded_at text not null," \
+        "primary key(device_serial, health_type, date))";
 
     char *error = nullptr;
     const int rc = sqlite3_exec(m_Db, sql, nullptr, nullptr, &error);
@@ -823,6 +874,61 @@ void EndurainUploadStateStore::MarkUploaded(const EndurainUploadRecord &record)
     }
 }
 
+void EndurainUploadStateStore::PurgeMonitoringRecords()
+{
+    const char *sql =
+        "delete from endurain_uploaded_activities"
+        " where fit_file_type in (15, 28, 32)";
+
+    char *error = nullptr;
+    const int rc = sqlite3_exec(m_Db, sql, nullptr, nullptr, &error);
+    if (rc != SQLITE_OK) {
+        const std::string message = error != nullptr ? error : sqlite3_errmsg(m_Db);
+        if (error != nullptr) {
+            sqlite3_free(error);
+        }
+        throw std::runtime_error(message);
+    }
+}
+
+bool EndurainUploadStateStore::HasHealthUpload(
+    unsigned device_serial, const std::string &type, const std::string &date) const
+{
+    SqliteStatement statement(
+        m_Db,
+        "select 1 from endurain_health_uploads"
+        " where device_serial = ? and health_type = ? and date = ?");
+
+    sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(device_serial));
+    sqlite3_bind_text(statement.Get(), 2, type.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement.Get(), 3, date.c_str(), -1, SQLITE_TRANSIENT);
+
+    const int rc = sqlite3_step(statement.Get());
+    if (rc == SQLITE_ROW)  return true;
+    if (rc == SQLITE_DONE) return false;
+    throw std::runtime_error(sqlite3_errmsg(m_Db));
+}
+
+void EndurainUploadStateStore::MarkHealthUploaded(
+    unsigned device_serial, const std::string &type, const std::string &date)
+{
+    SqliteStatement statement(
+        m_Db,
+        "insert into endurain_health_uploads(device_serial, health_type, date, uploaded_at)"
+        " values(?, ?, ?, ?)"
+        " on conflict(device_serial, health_type, date) do nothing");
+
+    sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(device_serial));
+    sqlite3_bind_text(statement.Get(), 2, type.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement.Get(), 3, date.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement.Get(), 4, FormatIso8601Now().c_str(), -1, SQLITE_TRANSIENT);
+
+    const int rc = sqlite3_step(statement.Get());
+    if (rc != SQLITE_DONE) {
+        throw std::runtime_error(sqlite3_errmsg(m_Db));
+    }
+}
+
 EndurainClient::EndurainClient(const EndurainConfig &config)
     : m_Config(config)
 {
@@ -833,6 +939,20 @@ std::string FormatIso8601Now()
     std::time_t now = std::time(nullptr);
     char buf[32];
     std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&now));
+    return std::string(buf);
+}
+
+std::string FormatIso8601Utc(std::time_t t)
+{
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&t));
+    return std::string(buf);
+}
+
+std::string FormatDateUtc(std::time_t t)
+{
+    char buf[16];
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d", std::gmtime(&t));
     return std::string(buf);
 }
 
@@ -972,6 +1092,77 @@ void EndurainClient::UploadActivityFile(
     if (response.status_code != 200 && response.status_code != 201) {
         std::ostringstream msg;
         msg << "Endurain upload failed with HTTP " << response.status_code;
+        throw std::runtime_error(msg.str());
+    }
+}
+
+void EndurainClient::PostHealthSteps(
+    const HealthStepsRequest &req,
+    const std::string &access_token) const
+{
+    Json::Value root;
+    root["date"]   = req.date;
+    root["steps"]  = req.steps;
+    root["source"] = req.source;
+
+    Json::StreamWriterBuilder wb;
+    wb["indentation"] = "";
+    const std::string body = Json::writeString(wb, root);
+
+    const CurlResponse response = PerformJsonPost(
+        m_Config,
+        BuildApiUrl(m_Config.base_url, "/api/v1/health/steps"),
+        body,
+        access_token);
+
+    if (response.status_code == 409) {
+        return;  // already exists — treat as success
+    }
+    if (response.status_code != 200 && response.status_code != 201) {
+        std::ostringstream msg;
+        msg << "Endurain health/steps POST failed with HTTP " << response.status_code;
+        throw std::runtime_error(msg.str());
+    }
+}
+
+void EndurainClient::PostHealthSleep(
+    const HealthSleepRequest &req,
+    const std::string &access_token) const
+{
+    Json::Value root;
+    root["date"]                 = req.date;
+    root["sleep_start_time_gmt"] = req.sleep_start_time_gmt;
+    root["sleep_end_time_gmt"]   = req.sleep_end_time_gmt;
+    root["total_sleep_seconds"]  = req.total_sleep_seconds;
+    root["deep_sleep_seconds"]   = req.deep_sleep_seconds;
+    root["source"]               = req.source;
+
+    root["sleep_stages"] = Json::Value(Json::arrayValue);
+    for (const auto &stage : req.sleep_stages) {
+        Json::Value s;
+        s["stage_type"]      = stage.stage_type;
+        s["start_time_gmt"]  = stage.start_time_gmt;
+        s["end_time_gmt"]    = stage.end_time_gmt;
+        s["duration_seconds"] = stage.duration_seconds;
+        root["sleep_stages"].append(s);
+    }
+
+    Json::StreamWriterBuilder wb;
+    wb["indentation"] = "";
+    const std::string body = Json::writeString(wb, root);
+
+    const CurlResponse response = PerformJsonPost(
+        m_Config,
+        BuildApiUrl(m_Config.base_url, "/api/v1/health/sleep"),
+        body,
+        access_token);
+
+    if (response.status_code == 409) {
+        return;  // already exists — treat as success
+    }
+    if (response.status_code != 200 && response.status_code != 201) {
+        std::ostringstream msg;
+        msg << "Endurain health/sleep POST failed with HTTP " << response.status_code;
         throw std::runtime_error(msg.str());
     }
 }

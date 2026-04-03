@@ -105,6 +105,41 @@ struct FitFileCreator
 
 std::ostream& operator<<(std::ostream &o, const FitFileCreator &m);
 
+/** GMN 21 — Garmin proprietary monitoring step/activity interval.
+ * ActivityType 54 = walking/running. Field StepDelta is the number of steps
+ * in this interval (delta, not cumulative). Only f0=54 records carry steps.
+ */
+struct FitMonitoringStep
+{
+    FitUint32 Timestamp;      // f253, Unix UTC (FIT epoch already added)
+    FitUint8  ActivityType;   // f0: 54=walking/running, 41=light, 78=day-start, 62=transition
+    FitUint32 StepDelta;      // f2: delta steps for this interval
+};
+
+/** GMN 407 — Garmin proprietary sleep summary.
+ * Present only in Monitor FIT files spanning a sleep session.
+ * Appears twice per file (duplicate definition); both records are identical.
+ */
+struct FitSleepSummary
+{
+    FitUint32 SleepStart;     // f253, Unix UTC timestamp of sleep start
+    FitUint32 SleepEnd;       // f7,  Unix UTC timestamp of sleep end
+    FitUint16 TotalMinutes;   // f1, total sleep duration in minutes
+    FitUint16 DeepMinutes;    // f2, deep sleep in minutes
+};
+
+/** GMN 408 — Garmin proprietary sleep stage segment.
+ * Only records with field_1 == 65535 (FitUint16 NA marker) are actual stage
+ * segments; records with any other field_1 value are daily summaries and must
+ * be ignored (the builder handles this filtering automatically).
+ */
+struct FitSleepStage
+{
+    FitUint32 Timestamp;          // f253, Unix UTC start of stage
+    FitUint8  StageType;          // f0: 3=DEEP, 4=REM
+    FitUint16 DurationMinutes;    // f2, duration in minutes
+};
+
 struct FitTimestampCorrelation
 {
     FitUint32 Timestamp;
@@ -175,6 +210,9 @@ public:
     virtual ~FitBuilder();
     virtual void OnFitFileId(const FitFileId &message);
     virtual void OnFitFileCreator (const FitFileCreator &message);
+    virtual void OnFitMonitoringStep(const FitMonitoringStep &message);
+    virtual void OnFitSleepSummary(const FitSleepSummary &message);
+    virtual void OnFitSleepStage(const FitSleepStage &message);
 };
 
 /** Read messages from the 'data' buffer and pass them to the FitBuilder

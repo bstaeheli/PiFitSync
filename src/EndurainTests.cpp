@@ -1,4 +1,5 @@
 #include "Endurain.h"
+#include "FitFile.h"
 #include "Storage.h"
 #include "UsbSyncWorkflow.h"
 
@@ -9,6 +10,7 @@
 #include <dirent.h>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -339,6 +341,8 @@ upload_fail_401_count = 0
 refresh_count = 0
 current_access_token = "stub-token"
 current_refresh_token = "stub-refresh-token"
+health_steps_seen_dates = set()
+health_sleep_seen_dates = set()
 
 def append_log(message):
     with open(log_path, "a", encoding="utf-8") as log_file:
@@ -350,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
         return
 
     def do_POST(self):
-        global upload_fail_401_count, refresh_count, current_access_token, current_refresh_token
+        global upload_fail_401_count, refresh_count, current_access_token, current_refresh_token, health_steps_seen_dates, health_sleep_seen_dates
         content_length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(content_length)
         client_type = self.headers.get("X-Client-Type", "")
@@ -521,6 +525,80 @@ class Handler(BaseHTTPRequestHandler):
                 return
             append_log("UPLOAD " + expected_file_name)
             response_body = b'{"status":"ok"}'
+            self.send_response(201)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(response_body)))
+            self.end_headers()
+            self.wfile.write(response_body)
+            return
+
+        if self.path == "/api/v1/health/steps":
+            if client_type != "mobile":
+                self.send_response(400)
+                self.end_headers()
+                append_log("HEALTH_STEPS_MISSING_CLIENT_TYPE")
+                return
+            auth = self.headers.get("Authorization", "")
+            if not auth.startswith("Bearer "):
+                self.send_response(401)
+                self.end_headers()
+                append_log("HEALTH_STEPS_NO_AUTH")
+                return
+            token = auth[len("Bearer "):]
+            if token != current_access_token:
+                self.send_response(401)
+                self.end_headers()
+                append_log("HEALTH_STEPS_INVALID_AUTH")
+                return
+            payload_obj = json.loads(body.decode("utf-8"))
+            date = payload_obj.get("date", "")
+            steps = payload_obj.get("steps", 0)
+            source = payload_obj.get("source", "")
+            if date in health_steps_seen_dates:
+                self.send_response(409)
+                self.end_headers()
+                append_log("HEALTH_STEPS_CONFLICT date=" + date)
+                return
+            health_steps_seen_dates.add(date)
+            append_log("HEALTH_STEPS date=" + date + " steps=" + str(steps) + " source=" + source)
+            response_body = b'{"id":1}'
+            self.send_response(201)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(response_body)))
+            self.end_headers()
+            self.wfile.write(response_body)
+            return
+
+        if self.path == "/api/v1/health/sleep":
+            if client_type != "mobile":
+                self.send_response(400)
+                self.end_headers()
+                append_log("HEALTH_SLEEP_MISSING_CLIENT_TYPE")
+                return
+            auth = self.headers.get("Authorization", "")
+            if not auth.startswith("Bearer "):
+                self.send_response(401)
+                self.end_headers()
+                append_log("HEALTH_SLEEP_NO_AUTH")
+                return
+            token = auth[len("Bearer "):]
+            if token != current_access_token:
+                self.send_response(401)
+                self.end_headers()
+                append_log("HEALTH_SLEEP_INVALID_AUTH")
+                return
+            payload_obj = json.loads(body.decode("utf-8"))
+            date = payload_obj.get("date", "")
+            source = payload_obj.get("source", "")
+            stages = payload_obj.get("sleep_stages", [])
+            if date in health_sleep_seen_dates:
+                self.send_response(409)
+                self.end_headers()
+                append_log("HEALTH_SLEEP_CONFLICT date=" + date)
+                return
+            health_sleep_seen_dates.add(date)
+            append_log("HEALTH_SLEEP date=" + date + " source=" + source + " stages=" + str(len(stages)))
+            response_body = b'{"id":1}'
             self.send_response(201)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(response_body)))
@@ -718,9 +796,9 @@ void TestIsMonitoringFileType()
 void TestIsEndurainUploadEligible()
 {
     Assert(IsEndurainUploadEligible(FST_ACTIVITY), "FST_ACTIVITY should be upload eligible");
-    Assert(IsEndurainUploadEligible(FST_MONITORING_A), "FST_MONITORING_A should be upload eligible");
-    Assert(IsEndurainUploadEligible(FST_MONITORING_DAILY), "FST_MONITORING_DAILY should be upload eligible");
-    Assert(IsEndurainUploadEligible(FST_MONITORING_B), "FST_MONITORING_B should be upload eligible");
+    Assert(!IsEndurainUploadEligible(FST_MONITORING_A), "FST_MONITORING_A should not be upload eligible");
+    Assert(!IsEndurainUploadEligible(FST_MONITORING_DAILY), "FST_MONITORING_DAILY should not be upload eligible");
+    Assert(!IsEndurainUploadEligible(FST_MONITORING_B), "FST_MONITORING_B should not be upload eligible");
     Assert(!IsEndurainUploadEligible(FST_WORKOUT), "FST_WORKOUT should not be upload eligible");
     Assert(!IsEndurainUploadEligible(FST_COURSE), "FST_COURSE should not be upload eligible");
     Assert(!IsEndurainUploadEligible(FST_DEVICE), "FST_DEVICE should not be upload eligible");
@@ -791,7 +869,7 @@ void TestProcessParsedFitFileCopiesActivityAndMonitoringByDefault()
     AssertFileMissing(BuildStoredFilePath(workout_fid, FST_WORKOUT, "/device/WORKOUT.FIT"));
 }
 
-void TestProcessParsedFitFileRoutesMonitoringUploadAndPreservesActivityUpload()
+void TestProcessParsedFitFileSkipsMonitoringUploadAndPreservesActivityUpload()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
@@ -807,14 +885,15 @@ void TestProcessParsedFitFileRoutesMonitoringUploadAndPreservesActivityUpload()
     Assert(ProcessParsedFitFile("/device/ACTIVITY2.FIT", fit_file, activity_fid, false, &workflow),
         "activity should be copied");
     Assert(ProcessParsedFitFile("/device/MONITOR2.FIT", fit_file, monitoring_fid, false, &workflow),
-        "monitoring should be copied");
+        "monitoring should be copied locally");
 
-    Assert(runtime.authenticate_calls == 1, "authentication should happen once for the run");
-    Assert(runtime.upload_calls == 2, "activity and monitoring should both upload");
-    Assert(runtime.mark_uploaded_calls == 2, "uploaded files should be marked");
-    Assert(runtime.uploaded_names.size() == 2, "two uploaded file names expected");
+    Assert(runtime.authenticate_calls == 1, "authentication should happen once for the activity");
+    Assert(runtime.upload_calls == 1, "only activity should be uploaded");
+    Assert(runtime.mark_uploaded_calls == 1, "only the activity upload should be marked");
+    Assert(runtime.uploaded_names.size() == 1, "one uploaded file name expected");
     Assert(runtime.uploaded_names[0] == "ACTIVITY2.FIT", "activity upload should remain included");
-    Assert(runtime.uploaded_names[1] == "MONITOR2.FIT", "monitoring upload should be routed through the same workflow");
+    AssertFileExists(BuildStoredFilePath(activity_fid, FST_ACTIVITY, "/device/ACTIVITY2.FIT"));
+    AssertFileExists(BuildStoredFilePath(monitoring_fid, FST_MONITORING_B, "/device/MONITOR2.FIT"));
 }
 
 void TestProcessParsedFitFileDisabledEndurainStillCopiesMonitoring()
@@ -922,7 +1001,7 @@ void TestUploadWorkflowStateWriteFailureDisablesLaterUploads()
     Assert(!workflow.enabled, "workflow should be disabled after state write failure");
 }
 
-void TestMonitoringUploadUsesRealHttpContractAndDeduplicatesAcrossRuns()
+void TestMonitoringCopySkipsEndurainUploadAfterPhase1Fix()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
@@ -947,28 +1026,13 @@ void TestMonitoringUploadUsesRealHttpContractAndDeduplicatesAcrossRuns()
         workflow.enabled = true;
 
         Assert(ProcessParsedFitFile("/device/MONITOR_HTTP.FIT", fit_file, monitoring_fid, false, &workflow),
-            "first monitoring run should copy and upload");
+            "monitoring should be copied locally");
     }
 
-    Assert(CountLinesWithPrefix(server.LogPath(), "AUTH ") == 1,
-        "first monitoring run should authenticate exactly once");
-    Assert(CountLinesWithPrefix(server.LogPath(), "UPLOAD ") == 1,
-        "first monitoring run should upload exactly once");
-
-    {
-        EndurainClient client(config);
-        EndurainUploadStateStore store = EndurainUploadStateStore::Open(state_db_path);
-        EndurainUploadWorkflow workflow(MakeRealUploadCallbacks(client, store));
-        workflow.enabled = true;
-
-        Assert(ProcessParsedFitFile("/device/MONITOR_HTTP.FIT", fit_file, monitoring_fid, false, &workflow),
-            "second monitoring run should still copy locally");
-    }
-
-    Assert(CountLinesWithPrefix(server.LogPath(), "AUTH ") == 1,
-        "second monitoring run should not re-authenticate after dedup hit");
-    Assert(CountLinesWithPrefix(server.LogPath(), "UPLOAD ") == 1,
-        "second monitoring run should not re-upload after dedup hit");
+    Assert(CountLinesWithPrefix(server.LogPath(), "AUTH ") == 0,
+        "monitoring should not authenticate — not upload eligible");
+    Assert(CountLinesWithPrefix(server.LogPath(), "UPLOAD ") == 0,
+        "monitoring should not upload — not upload eligible");
 }
 
 // TASK-012: Test form-encoded login returns tokens (non-MFA)
@@ -991,6 +1055,63 @@ void TestFormEncodedLoginReturnsTokens()
     Assert(!result.session_id.empty(), "login should return session id");
     Assert(CountLinesWithPrefix(server.LogPath(), "AUTH scope=") == 1,
         "login should be logged with scope");
+}
+
+// TEST-011 (Plan 010): Login scope request includes health:write
+void TestLoginScopeIncludesHealthWrite()
+{
+    const std::string file_name = "SCOPE_TEST.FIT";
+    ScopedStubHttpServer server(file_name);
+
+    EndurainConfig config;
+    config.base_url = server.BaseUrl();
+    config.username = "stub-user";
+    config.password = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+    client.Authenticate();
+    Assert(CountLinesWithPrefix(server.LogPath(), "AUTH scope=activities:write health:write") == 1,
+        "login scope should include both activities:write and health:write");
+}
+
+// TEST-002 (Plan 010): Purge monitoring records from dedup DB
+void TestPurgeMonitoringRecords()
+{
+    EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
+
+    // Insert activity and monitoring records
+    const EndurainUploadRecord activity = {111u, 1700000000, 4, "activity.fit"};
+    const EndurainUploadRecord mon_a = {111u, 1700000100, 15, "monitoring_a.fit"};
+    const EndurainUploadRecord mon_daily = {111u, 1700000200, 28, "monitoring_daily.fit"};
+    const EndurainUploadRecord mon_b = {111u, 1700000300, 32, "monitoring_b.fit"};
+
+    store.MarkUploaded(activity);
+    store.MarkUploaded(mon_a);
+    store.MarkUploaded(mon_daily);
+    store.MarkUploaded(mon_b);
+
+    Assert(store.HasUploaded(activity), "activity should exist before purge");
+    Assert(store.HasUploaded(mon_a), "monitoring A should exist before purge");
+    Assert(store.HasUploaded(mon_daily), "monitoring daily should exist before purge");
+    Assert(store.HasUploaded(mon_b), "monitoring B should exist before purge");
+
+    store.PurgeMonitoringRecords();
+
+    Assert(store.HasUploaded(activity), "activity should survive purge");
+    Assert(!store.HasUploaded(mon_a), "monitoring A should be purged");
+    Assert(!store.HasUploaded(mon_daily), "monitoring daily should be purged");
+    Assert(!store.HasUploaded(mon_b), "monitoring B should be purged");
+}
+
+// TEST-002b (Plan 010): Purge is idempotent on empty DB
+void TestPurgeMonitoringRecordsIdempotent()
+{
+    EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
+    // Purge on empty DB should not throw
+    store.PurgeMonitoringRecords();
+    // Second purge should also not throw
+    store.PurgeMonitoringRecords();
 }
 
 // TASK-013: Test MFA bootstrap path end-to-end
@@ -1499,6 +1620,337 @@ void TestFormatIso8601Now()
         "ISO-8601 format mismatch: " + ts);
 }
 
+// ── Plan 010 Phase 2 test helpers ────────────────────────────────────────────
+
+// Builds a minimal valid FIT binary with CRC=0 (not checked when zero).
+// Each field value is stored as uint32 (base_type 0x86, 4 bytes).
+// Field 253 (timestamp) should be the raw FIT-epoch offset (builder adds fit_epoch).
+struct TestFitRecord {
+    uint16_t global_msg_num;
+    std::vector<std::pair<uint8_t, uint32_t>> fields;  // (field_num, value)
+};
+
+fit::Buffer BuildFitTestBuffer(const std::vector<TestFitRecord> &records)
+{
+    std::map<uint16_t, std::pair<uint8_t, std::vector<uint8_t>>> definitions;
+    uint8_t next_local = 0;
+    std::vector<uint8_t> payload;
+
+    for (const auto &rec : records) {
+        uint16_t gmn = rec.global_msg_num;
+
+        if (definitions.find(gmn) == definitions.end()) {
+            uint8_t local = next_local++;
+            std::vector<uint8_t> field_order;
+            for (const auto &f : rec.fields)
+                field_order.push_back(f.first);
+            definitions[gmn] = {local, field_order};
+
+            payload.push_back(0x40u | local);               // definition record header
+            payload.push_back(0); payload.push_back(0);     // reserved, little-endian
+            payload.push_back(gmn & 0xFFu);
+            payload.push_back((gmn >> 8) & 0xFFu);
+            payload.push_back(static_cast<uint8_t>(field_order.size()));
+            for (uint8_t fn : field_order) {
+                payload.push_back(fn);
+                payload.push_back(4);     // uint32 size
+                payload.push_back(0x86); // base type = uint32
+            }
+        }
+
+        auto &[local, field_order] = definitions[gmn];
+
+        std::map<uint8_t, uint32_t> field_map;
+        for (const auto &f : rec.fields)
+            field_map[f.first] = f.second;
+
+        payload.push_back(local);  // data record header
+        for (uint8_t fn : field_order) {
+            uint32_t v = 0;
+            auto it = field_map.find(fn);
+            if (it != field_map.end()) v = it->second;
+            payload.push_back(v & 0xFFu);
+            payload.push_back((v >> 8) & 0xFFu);
+            payload.push_back((v >> 16) & 0xFFu);
+            payload.push_back((v >> 24) & 0xFFu);
+        }
+    }
+
+    fit::Buffer buf(14 + payload.size() + 2, 0);
+    buf[0] = 14; buf[1] = 0x10;
+    buf[2] = 0xD0; buf[3] = 0x07;          // profile version 2000 LE
+    const uint32_t plen = static_cast<uint32_t>(payload.size());
+    buf[4] = plen; buf[5] = plen >> 8; buf[6] = plen >> 16; buf[7] = plen >> 24;
+    buf[8] = '.'; buf[9] = 'F'; buf[10] = 'I'; buf[11] = 'T';
+    // buf[12-13] = 0 (header CRC zero → check skipped)
+    for (size_t i = 0; i < payload.size(); ++i)
+        buf[14 + i] = payload[i];
+    // buf[14+plen], buf[14+plen+1] = 0 (data CRC zero → check skipped)
+    return buf;
+}
+
+static const uint32_t TEST_FIT_EPOCH = 631065600u;
+
+// TEST-003: Monitor FIT binary with GMN 407 → FitSleepSummary populated correctly
+void TestFitSleepSummaryParsing()
+{
+    // sleep_start = FIT offset 1000000000 → Unix 1000000000 + 631065600 = 1631065600
+    // sleep_end   = FIT offset 1000028800 → Unix 1631094400 (8h later)
+    const uint32_t start_fit = 1000000000u;
+    const uint32_t end_fit   = 1000028800u;  // +8h
+    const uint32_t total_min = 480u;
+    const uint32_t deep_min  = 60u;
+
+    const fit::Buffer buf = BuildFitTestBuffer({
+        {407u, {{253u, start_fit}, {7u, end_fit}, {1u, total_min}, {2u, deep_min}}}
+    });
+
+    class SleepCapture : public fit::FitBuilder {
+    public:
+        fit::FitSleepSummary summary;
+        int count = 0;
+        void OnFitSleepSummary(const fit::FitSleepSummary &m) override {
+            summary = m; ++count;
+        }
+    } cap;
+
+    ReadFitMessages(const_cast<fit::Buffer &>(buf), &cap);
+
+    Assert(cap.count == 1, "should get exactly one sleep summary");
+    Assert(cap.summary.SleepStart.value == TEST_FIT_EPOCH + start_fit, "sleep start mismatch");
+    Assert(cap.summary.SleepEnd.value   == TEST_FIT_EPOCH + end_fit,   "sleep end mismatch");
+    Assert(cap.summary.TotalMinutes.value == total_min, "total minutes mismatch");
+    Assert(cap.summary.DeepMinutes.value  == deep_min,  "deep minutes mismatch");
+}
+
+// TEST-004: Monitor FIT binary with GMN 21 → step aggregation: f0=54 counted, f0=78 skipped
+void TestFitMonitoringStepParsing()
+{
+    const uint32_t ts_fit = 1000000000u;
+
+    const fit::Buffer buf = BuildFitTestBuffer({
+        {21u, {{253u, ts_fit + 0u},  {0u, 54u}, {2u, 100u}}},  // 100 steps
+        {21u, {{253u, ts_fit + 180u},{0u, 78u}, {2u, 300u}}},  // day-start marker — skip
+        {21u, {{253u, ts_fit + 360u},{0u, 54u}, {2u, 50u}}},   // 50 steps
+        {21u, {{253u, ts_fit + 540u},{0u, 54u}, {2u, 25u}}},   // 25 steps
+    });
+
+    class StepCapture : public fit::FitBuilder {
+    public:
+        int total = 0;
+        void OnFitMonitoringStep(const fit::FitMonitoringStep &m) override {
+            if (m.ActivityType.value == 54 && !m.StepDelta.isNA())
+                total += static_cast<int>(m.StepDelta.value);
+        }
+    } cap;
+
+    ReadFitMessages(const_cast<fit::Buffer &>(buf), &cap);
+    Assert(cap.total == 175, "step total should be 100+50+25=175 (day-start excluded)");
+}
+
+// TEST-005: PostHealthSteps sends correct JSON body and handles HTTP 201
+void TestPostHealthStepsSendsCorrectBody()
+{
+    ScopedStubHttpServer server("ignored.fit");
+
+    EndurainConfig config;
+    config.base_url   = server.BaseUrl();
+    config.username   = "stub-user";
+    config.password   = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+    EndurainAuthResult auth = client.Authenticate();
+
+    HealthStepsRequest req;
+    req.date   = "2026-04-02";
+    req.steps  = 1294;
+    req.source = "garmin";
+
+    client.PostHealthSteps(req, auth.access_token);
+
+    Assert(CountLinesWithPrefix(server.LogPath(), "HEALTH_STEPS date=2026-04-02 steps=1294") == 1,
+        "health/steps POST should be logged with correct date and steps");
+}
+
+// TEST-006: PostHealthSleep sends correct JSON body and handles HTTP 201
+void TestPostHealthSleepSendsCorrectBody()
+{
+    ScopedStubHttpServer server("ignored.fit");
+
+    EndurainConfig config;
+    config.base_url   = server.BaseUrl();
+    config.username   = "stub-user";
+    config.password   = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+    EndurainAuthResult auth = client.Authenticate();
+
+    HealthSleepRequest req;
+    req.date                 = "2026-04-02";
+    req.sleep_start_time_gmt = "2026-04-02T20:30:00Z";
+    req.sleep_end_time_gmt   = "2026-04-03T05:00:00Z";
+    req.total_sleep_seconds  = 495 * 60;
+    req.deep_sleep_seconds   = 50 * 60;
+    req.source               = "garmin";
+
+    HealthSleepStage stage;
+    stage.stage_type      = "DEEP";
+    stage.start_time_gmt  = "2026-04-03T02:52:22Z";
+    stage.end_time_gmt    = "2026-04-03T04:25:22Z";
+    stage.duration_seconds = 93 * 60;
+    req.sleep_stages.push_back(stage);
+
+    client.PostHealthSleep(req, auth.access_token);
+
+    Assert(CountLinesWithPrefix(server.LogPath(), "HEALTH_SLEEP date=2026-04-02") == 1,
+        "health/sleep POST should be logged with correct date");
+    Assert(CountLinesWithPrefix(server.LogPath(), "HEALTH_SLEEP date=2026-04-02 source=garmin stages=1") == 1,
+        "health/sleep POST should log stage count");
+}
+
+// TEST-007: HasHealthUpload / MarkHealthUploaded dedup prevents double-entry
+void TestHealthUploadDedup()
+{
+    EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
+
+    Assert(!store.HasHealthUpload(111u, "steps", "2026-04-02"),
+        "steps should not exist before MarkHealthUploaded");
+    store.MarkHealthUploaded(111u, "steps", "2026-04-02");
+    Assert(store.HasHealthUpload(111u, "steps", "2026-04-02"),
+        "steps should exist after MarkHealthUploaded");
+
+    // Second mark should be idempotent (ON CONFLICT DO NOTHING)
+    store.MarkHealthUploaded(111u, "steps", "2026-04-02");
+    Assert(store.HasHealthUpload(111u, "steps", "2026-04-02"),
+        "steps should still exist after second MarkHealthUploaded");
+
+    // Different type for same date is a separate record
+    Assert(!store.HasHealthUpload(111u, "sleep", "2026-04-02"),
+        "sleep should not exist when only steps were marked");
+    store.MarkHealthUploaded(111u, "sleep", "2026-04-02");
+    Assert(store.HasHealthUpload(111u, "sleep", "2026-04-02"),
+        "sleep should exist after MarkHealthUploaded");
+
+    // Different serial for same type/date is a separate record
+    Assert(!store.HasHealthUpload(222u, "steps", "2026-04-02"),
+        "different serial should not share dedup state");
+}
+
+// TEST-008: No GMN 407 in FIT → no sleep data exposed by MonitorHealthBuilder
+void TestNoSleepWhenNoGmn407()
+{
+    // FIT file with only GMN 21 (steps), no GMN 407 (sleep)
+    const fit::Buffer buf = BuildFitTestBuffer({
+        {21u, {{253u, 1000000000u}, {0u, 54u}, {2u, 200u}}}
+    });
+
+    class HealthCap : public fit::FitBuilder {
+    public:
+        bool got_sleep = false;
+        void OnFitSleepSummary(const fit::FitSleepSummary &) override { got_sleep = true; }
+    } cap;
+
+    ReadFitMessages(const_cast<fit::Buffer &>(buf), &cap);
+    Assert(!cap.got_sleep, "no GMN 407 → OnFitSleepSummary should not be called");
+}
+
+// TEST-009: GMN 21 with no f0=54 records → TotalSteps = 0
+void TestNoStepsWhenNoActivityType54()
+{
+    // Only day-start record (f0=78) — should NOT contribute to step count
+    const fit::Buffer buf = BuildFitTestBuffer({
+        {21u, {{253u, 1000000000u}, {0u, 78u}, {2u, 300u}}}
+    });
+
+    class StepCap : public fit::FitBuilder {
+    public:
+        int total = 0;
+        void OnFitMonitoringStep(const fit::FitMonitoringStep &m) override {
+            if (m.ActivityType.value == 54 && !m.StepDelta.isNA())
+                total += static_cast<int>(m.StepDelta.value);
+        }
+    } cap;
+
+    ReadFitMessages(const_cast<fit::Buffer &>(buf), &cap);
+    Assert(cap.total == 0, "f0=78 records must not contribute to step count");
+}
+
+// TEST-010: PostHealthSteps receiving HTTP 409 must not throw
+void TestHealthPost409TreatedAsSuccess()
+{
+    ScopedStubHttpServer server("ignored.fit");
+
+    EndurainConfig config;
+    config.base_url   = server.BaseUrl();
+    config.username   = "stub-user";
+    config.password   = "stub-password";
+    config.verify_tls = false;
+
+    EndurainClient client(config);
+    EndurainAuthResult auth = client.Authenticate();
+
+    HealthStepsRequest req;
+    req.date   = "2026-04-05";
+    req.steps  = 500;
+    req.source = "garmin";
+
+    // First POST: stub server returns 201 and tracks the date
+    client.PostHealthSteps(req, auth.access_token);
+
+    // Second POST same date: stub server returns 409 — must not throw
+    bool threw = false;
+    try {
+        client.PostHealthSteps(req, auth.access_token);
+    }
+    catch (...) {
+        threw = true;
+    }
+    Assert(!threw, "HTTP 409 from PostHealthSteps must not throw");
+
+    // Same for sleep
+    HealthSleepRequest sreq;
+    sreq.date                 = "2026-04-05";
+    sreq.sleep_start_time_gmt = "2026-04-05T21:00:00Z";
+    sreq.sleep_end_time_gmt   = "2026-04-06T05:00:00Z";
+    sreq.total_sleep_seconds  = 480 * 60;
+    sreq.deep_sleep_seconds   = 45 * 60;
+    sreq.source               = "garmin";
+
+    client.PostHealthSleep(sreq, auth.access_token);
+    bool sleep_threw = false;
+    try {
+        client.PostHealthSleep(sreq, auth.access_token);
+    }
+    catch (...) {
+        sleep_threw = true;
+    }
+    Assert(!sleep_threw, "HTTP 409 from PostHealthSleep must not throw");
+}
+
+// TEST: GMN 408 with f1=65535 (valid stage) is emitted; f1≠65535 (summary) is filtered
+void TestFitSleepStageFiltering()
+{
+    // f1=65535 (NA marker) = valid stage; f1=401 = summary record (skip)
+    const fit::Buffer buf = BuildFitTestBuffer({
+        {408u, {{253u, 999999000u}, {0u, 3u}, {1u, 0xFFFFu}, {2u, 93u}}},  // valid DEEP
+        {408u, {{253u, 999999001u}, {0u, 4u}, {1u, 401u},    {2u, 536u}}}, // summary — skip
+    });
+
+    class StageCap : public fit::FitBuilder {
+    public:
+        std::vector<uint8_t> stages;
+        void OnFitSleepStage(const fit::FitSleepStage &m) override {
+            stages.push_back(m.StageType.value);
+        }
+    } cap;
+
+    ReadFitMessages(const_cast<fit::Buffer &>(buf), &cap);
+    Assert(cap.stages.size() == 1, "only the f1=NA record should emit a stage");
+    Assert(cap.stages[0] == 3, "stage type should be 3 (DEEP)");
+}
+
 } // namespace
 
 int main()
@@ -1517,15 +1969,19 @@ int main()
     TestUploadStateStoreDistinguishesActivityFromMonitoring();
     TestBaseNameReturnsBareFilename();
     TestProcessParsedFitFileCopiesActivityAndMonitoringByDefault();
-    TestProcessParsedFitFileRoutesMonitoringUploadAndPreservesActivityUpload();
+    TestProcessParsedFitFileSkipsMonitoringUploadAndPreservesActivityUpload();
     TestProcessParsedFitFileDisabledEndurainStillCopiesMonitoring();
     TestUploadWorkflowAuthFailureDoesNotBlockLaterCopies();
     TestUploadWorkflowTransientUploadFailureDoesNotDisableLaterUploads();
     TestUploadWorkflowStateReadFailureDisablesLaterUploads();
     TestUploadWorkflowStateWriteFailureDisablesLaterUploads();
-    TestMonitoringUploadUsesRealHttpContractAndDeduplicatesAcrossRuns();
+    TestMonitoringCopySkipsEndurainUploadAfterPhase1Fix();
     // New tests for Plan 004
     TestFormEncodedLoginReturnsTokens();
+    // New tests for Plan 010 Phase 1
+    TestLoginScopeIncludesHealthWrite();
+    TestPurgeMonitoringRecords();
+    TestPurgeMonitoringRecordsIdempotent();
     TestAuthenticateThenVerifyMfaReturnsTokens();
     TestRefreshTokenReturnsRotatedTokens();
     TestTryRefreshEndurainSessionWithoutAuthStateAllowsOnDemandLogin();
@@ -1546,6 +2002,16 @@ int main()
     TestValidateBootstrapAuthResultRequiresRefreshToken();
     TestAuthStateSaveFormat();
     TestFormatIso8601Now();
+    // New tests for Plan 010 Phase 2
+    TestFitSleepSummaryParsing();
+    TestFitMonitoringStepParsing();
+    TestPostHealthStepsSendsCorrectBody();
+    TestPostHealthSleepSendsCorrectBody();
+    TestHealthUploadDedup();
+    TestNoSleepWhenNoGmn407();
+    TestNoStepsWhenNoActivityType54();
+    TestHealthPost409TreatedAsSuccess();
+    TestFitSleepStageFiltering();
     std::cout << "Endurain tests passed\n";
     return 0;
 }
