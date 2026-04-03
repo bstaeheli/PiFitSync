@@ -19,7 +19,7 @@
 services:
   fit-sync:
     build:
-      context: .
+      context: ..
       dockerfile: Dockerfile
     image: fit-sync:latest
     restart: "no"
@@ -27,8 +27,10 @@ services:
       - FIT_SYNC_DEVICE=fenix7pro
     volumes:
       # MTP filesystem mounted by the host — read-only inside the container.
-      # Requires the host mount point to be set up with "allow_other" (jmtpfs
-      # default in the existing mount scripts).
+      # The source path must match FIT_SYNC_DEVICE above. To support a different
+      # device, update BOTH FIT_SYNC_DEVICE AND the /media/... source path here.
+      # Do NOT just override FIT_SYNC_DEVICE at run time without also updating
+      # the volume source — the wrong FUSE mount will be used.
       - type: bind
         source: /media/fenix7pro
         target: /media/fenix7pro

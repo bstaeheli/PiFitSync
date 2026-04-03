@@ -1,0 +1,12 @@
+# Exclude everything except what the builder stage needs.
+# This keeps the build context small and avoids sending credentials,
+# agent-output docs, or binary artifacts to the Docker daemon.
+**
+!src/*.cpp
+!src/*.h
+!src/Makefile
+!src/*.in
+!src/*.sh
+!src/*.py
+!src/*.json
+!docker/entrypoint.sh
