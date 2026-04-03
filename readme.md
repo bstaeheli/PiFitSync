@@ -138,19 +138,27 @@ The application will log its messages at `/var/log/syslog`
 
 ## Docker / Docker Compose Deployment
 
-PiFitSync can run inside a Docker container on a server that has multiple
-Docker Compose services.  The Garmin device is still mounted on the **host**
-via `jmtpfs`; the container only sees the mounted filesystem via a bind mount.
+PiFitSync runs as a **long-running Docker daemon** that owns the full
+USB/MTP/sync lifecycle.  The container detects the Garmin device, mounts it
+internally with `jmtpfs`, syncs FIT files, unmounts, and waits for the next
+plug-in event — all without any host-side MTP tools or trigger services.
 
 ### Prerequisites on the host
 
+*   Docker and Docker Compose (v2+)
+*   `jmtpfs` is **not** needed on the host — the container handles MTP mounting
+    internally
+*   Create the host state directories, owned by `FIT_SYNC_UID:FIT_SYNC_GID`
+    (default `1000:1000`):
+
 ```
-sudo apt-get install jmtpfs
+sudo install -d -o 1000 -g 1000 -m 0750 /var/lib/fit-sync
+sudo install -d -o 1000 -g 1000 -m 0750 /var/lib/fit-sync/FitSync
+sudo install -d -o root -g root -m 0700 /etc/fit-sync
 ```
 
-The existing udev rules (`99-fit-sync.rules`) and mount services
-(`mount-fenix7pro.service`) must be installed on the host.  Only the **sync**
-step moves into Docker; the mount step remains on the host.
+`/etc/fit-sync/endurain.conf` must be created manually with mode `0600` and
+owned by `FIT_SYNC_UID` (see [Configure Endurain upload](#configure-endurain-upload) above).
 
 ### Build the image
 
@@ -160,24 +168,25 @@ From the repository root:
 docker build -t fit-sync:latest .
 ```
 
+### Environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `FIT_SYNC_DEVICE` | `fenix7pro` | Device label used for mountpoint `/media/<device>` |
+| `FIT_SYNC_UID` | `1000` | UID the sync binary runs as; must own host bind-mounted paths |
+| `FIT_SYNC_GID` | `1000` | GID the sync binary runs as |
+| `NTFY_URL` | *(empty)* | Optional ntfy topic URL for push notifications; leave empty to disable |
+
 ### Non-root operation
 
 The container starts as root and drops to a configurable non-root UID/GID via
 `gosu` in the entrypoint.  Set the target user in the `environment:` block of
 your `docker-compose.yml` — no image rebuild is needed to change them.
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `FIT_SYNC_UID` | `1000` | UID the binary runs as inside the container |
-| `FIT_SYNC_GID` | `1000` | GID the binary runs as inside the container |
-
 The `fit-sync-usb` binary enforces that configuration and state files are
 owned by the effective UID of the process (`st_uid == geteuid()`, mode
 `0600`).  Host-side bind-mounted paths (`/var/lib/fit-sync`,
-`/etc/fit-sync`) must therefore be owned by the same UID/GID.  Create them
-with the correct ownership at setup time (see [Persistent data](#persistent-data) below).
-
-#### Choosing a UID
+`/etc/fit-sync`) must therefore be owned by the same UID/GID.
 
 Pick any non-zero UID/GID that matches the owner of your bind-mounted host
 paths.  If the default `1000:1000` conflicts with an existing host user,
@@ -189,20 +198,46 @@ Copy the service definition from `docker/docker-compose.fit-sync.yml` into
 your own `docker-compose.yml`.  Adjust the `source` paths if your host layout
 differs.
 
-### Trigger on device connection
+> **Note:** The service requires `privileged: true` for FUSE mounts and USB
+> device access inside the container.  A follow-up plan may narrow this to
+> specific Linux capabilities (`CAP_SYS_ADMIN` + `/dev/fuse`) once validated
+> on the target host.
 
-Install the Docker-aware sync service instead of the native one:
+### Health monitoring
+
+The container includes a Docker `HEALTHCHECK` that verifies the daemon loop is
+alive.  The entrypoint touches `/run/fit-sync/loop-alive` on every poll cycle;
+the HEALTHCHECK verifies this file was modified within the last 90 seconds.
+
+Check container health:
 
 ```
-sudo sed 's|@@COMPOSE_FILE@@|/path/to/your/docker-compose.yml|' \
-    docker/sync-fenix7pro-docker.service.in \
-    | sudo tee /etc/systemd/system/sync-fenix7pro.service
-sudo systemctl daemon-reload
+docker inspect --format='{{.State.Health.Status}}' <container>
 ```
 
-The udev rule already starts `sync-fenix7pro.service` when a Fenix 7 Pro is
-detected; it will now call `docker compose run --rm fit-sync` instead of the
-native binary.
+The entrypoint also writes sync-result state files after each run:
+
+| File | Meaning |
+|---|---|
+| `/run/fit-sync/last-sync-ok` | Touched after a successful sync |
+| `/run/fit-sync/last-sync-fail` | Touched after a failed sync |
+
+These are inside the container's `/run` tmpfs and reset on container restart.
+
+### Push notifications (ntfy)
+
+Set the `NTFY_URL` environment variable in your compose file to receive push
+notifications after each sync.  The value is the full topic URL — for example:
+
+```yaml
+NTFY_URL: "https://ntfy.sh/my-fit-sync-topic"
+```
+
+This works with [ntfy.sh](https://ntfy.sh) or any self-hosted ntfy instance.
+Each notification includes a title (`fit-sync success` or `fit-sync failed`)
+and a body with the device label and ISO-8601 timestamp.
+
+Leave `NTFY_URL` empty (the default) to disable notifications.
 
 ### Persistent data
 
@@ -210,7 +245,7 @@ native binary.
 |---|---|---|
 | `/var/lib/fit-sync` | `/var/lib/fit-sync` | FIT archive + Endurain state DB |
 | `/etc/fit-sync` | `/etc/fit-sync` (read-only) | Endurain credentials |
-| `/media/fenix7pro` | `/media/fenix7pro` (read-only) | Garmin MTP mount |
+| `/dev/bus/usb` | `/dev/bus/usb` | USB device nodes for internal MTP mounting |
 
 The `/var/lib/fit-sync` directory is **not** managed inside the container.
 Create it on the host before first run, owned by `FIT_SYNC_UID:FIT_SYNC_GID`
@@ -221,11 +256,22 @@ sudo install -d -o 1000 -g 1000 -m 0750 /var/lib/fit-sync
 sudo install -d -o 1000 -g 1000 -m 0750 /var/lib/fit-sync/FitSync
 ```
 
-`/etc/fit-sync/endurain.conf` must be created manually with mode `0600` and
-owned by the same UID (see [Configuration](#configuration) above).
-
 ### Supporting other devices
 
 Set the `FIT_SYNC_DEVICE` environment variable in the compose service to match
-the device mount point name (e.g. `fr965`, `edge540`).  Add a corresponding
-mount volume entry for that device's `/media/<device>` path.
+the device label (e.g. `fr965`, `edge540`).  The USB vendor:product ID
+(`091e:5117`) is currently hardcoded for the Garmin Fenix 7 Pro; supporting
+additional IDs would require extending the entrypoint.
+
+### Note on the deprecated host trigger service
+
+The file `docker/sync-fenix7pro-docker.service.in` is **deprecated**.  The
+long-running daemon model replaces the host-side systemd trigger chain.
+
+If you previously installed the host trigger service, remove it:
+
+```
+sudo systemctl disable --now sync-fenix7pro.service
+sudo rm /etc/systemd/system/sync-fenix7pro.service
+sudo systemctl daemon-reload
+```

@@ -1,3 +1,16 @@
+# DEPRECATED — This host systemd trigger service is no longer needed.
+#
+# As of Plan 015, fit-sync runs as a long-running Docker Compose service
+# (restart: unless-stopped) that detects the Garmin device internally.
+#
+# To remove this service from your host:
+#   sudo systemctl disable --now sync-fenix7pro.service
+#   sudo rm /etc/systemd/system/sync-fenix7pro.service
+#   sudo systemctl daemon-reload
+#
+# This file is kept for reference and to assist operators in uninstalling
+# the old trigger service.
+
 ; -*- mode: conf -*-
 ; Host-side systemd unit that triggers fit-sync-usb inside the Docker container.
 ; Install alongside the existing mount-fenix7pro.service to replace the native

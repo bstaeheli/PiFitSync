@@ -1,17 +1,19 @@
 #!/bin/bash
-# Container entrypoint for fit-sync-usb.
+# Container entrypoint for fit-sync-usb — long-running daemon mode.
 #
-# The container starts as root and drops privileges to FIT_SYNC_UID:FIT_SYNC_GID
-# via gosu before exec-ing the binary.  This allows operators to set the UID/GID
-# in docker-compose.yml environment without rebuilding the image.
+# The container starts as root and runs a permanent supervisor loop that:
+#   1. Polls sysfs for the Garmin USB device (091e:5117)
+#   2. Mounts the device internally via jmtpfs
+#   3. Drops privileges to FIT_SYNC_UID:FIT_SYNC_GID via gosu to run fit-sync-usb
+#   4. Records sync result, optionally sends an ntfy notification
+#   5. Unmounts cleanly and waits for device removal before the next cycle
 #
-# The Garmin MTP filesystem is mounted on the host via jmtpfs and bind-mounted
-# into this container at /media/<device>.  We change into the GARMIN working
-# directory before executing fit-sync-usb so the positional DIR argument
-# resolves to the correct path.
+# The host binds /dev/bus/usb into the container — no host-side MTP tools needed.
 #
-# NOTE: Do NOT pass -d (daemon mode) — it would fork and exit PID 1, causing
-# Docker to kill the container before the sync completes.
+# NOTE: Do NOT pass -d (daemon mode) to fit-sync-usb — it would fork from the
+# supervisor loop and break lifecycle management.
+
+# ── Init phase (strict error handling) ──────────────────────────────────────
 set -euo pipefail
 
 # ── Runtime UID/GID (configurable via environment) ──────────────────────────
@@ -23,22 +25,153 @@ if [ "${FIT_SYNC_UID}" -eq 0 ] || [ "${FIT_SYNC_GID}" -eq 0 ]; then
     exit 1
 fi
 
-# ── PID lock directory ──────────────────────────────────────────────────────
-# fit-sync-usb unconditionally tries to acquire a PID lock under /run/fit-sync.
-# That directory is created by fit-sync-setup.service on the host but does not
-# exist inside the container, so we create it here (as root) and chown it.
+# ── PID lock / state directory ──────────────────────────────────────────────
 mkdir -p /run/fit-sync
 chown "${FIT_SYNC_UID}:${FIT_SYNC_GID}" /run/fit-sync
 
-# ── GARMIN device path ──────────────────────────────────────────────────────
+# ── Device and mountpoint ───────────────────────────────────────────────────
 DEVICE="${FIT_SYNC_DEVICE:-fenix7pro}"
-GARMIN_DIR="/media/${DEVICE}/Internal Storage/GARMIN"
+MOUNTPOINT="/media/${DEVICE}"
+mkdir -p "${MOUNTPOINT}"
 
-if [ ! -d "$GARMIN_DIR" ]; then
-    echo "fit-sync: GARMIN directory not found: $GARMIN_DIR" >&2
-    exit 1
+# ── Stale mount cleanup (TASK-004 / GUD-003) ───────────────────────────────
+if mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
+    echo "fit-sync: cleaning stale FUSE mount at ${MOUNTPOINT}"
+    fusermount -u "${MOUNTPOINT}" 2>/dev/null || true
 fi
 
-# ── Drop privileges and exec ────────────────────────────────────────────────
-cd "$GARMIN_DIR"
-exec gosu "${FIT_SYNC_UID}:${FIT_SYNC_GID}" /usr/local/libexec/fit-sync/fit-sync-usb .
+# ── SIGTERM trap (TASK-005 / GUD-004) ───────────────────────────────────────
+cleanup() {
+    echo "fit-sync: received SIGTERM, shutting down"
+    if mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
+        fusermount -u "${MOUNTPOINT}" 2>/dev/null || true
+    fi
+    exit 0
+}
+trap cleanup SIGTERM EXIT
+
+# ── Main loop (error-tolerant — CON-005) ────────────────────────────────────
+# The loop body must NOT exit on recoverable errors. All fallible operations
+# use explicit error handling (|| true, if/then) to ensure the loop continues.
+echo "fit-sync: entering daemon loop for device=${DEVICE}"
+
+while true; do
+    # Heartbeat — update on every iteration (GUD-001)
+    touch /run/fit-sync/loop-alive
+
+    # ── Detect Garmin USB device via sysfs ──────────────────────────────────
+    BUSNUM=""
+    DEVNUM=""
+    for usbdev in /sys/bus/usb/devices/*/; do
+        vendor=$(cat "${usbdev}idVendor" 2>/dev/null) || continue
+        product=$(cat "${usbdev}idProduct" 2>/dev/null) || continue
+        if [ "${vendor}" = "091e" ] && [ "${product}" = "5117" ]; then
+            BUSNUM=$(cat "${usbdev}busnum" 2>/dev/null) || continue
+            DEVNUM=$(cat "${usbdev}devnum" 2>/dev/null) || continue
+            break
+        fi
+    done
+
+    if [ -z "${BUSNUM}" ] || [ -z "${DEVNUM}" ]; then
+        sleep 5
+        continue
+    fi
+
+    # Zero-pad to 3 digits for jmtpfs -device= argument
+    BUSNUM=$(printf "%03d" "${BUSNUM}")
+    DEVNUM=$(printf "%03d" "${DEVNUM}")
+    echo "fit-sync: detected Garmin device at bus=${BUSNUM} dev=${DEVNUM}"
+
+    # ── Wait for MTP readiness (retry up to 10×, 1 s each) ─────────────────
+    MTP_OK=false
+    for attempt in $(seq 1 10); do
+        if jmtpfs -o allow_other "-device=${BUSNUM},${DEVNUM}" "${MOUNTPOINT}" 2>/dev/null; then
+            MTP_OK=true
+            break
+        fi
+        echo "fit-sync: jmtpfs attempt ${attempt}/10 failed, retrying..."
+        sleep 1
+    done
+
+    if [ "${MTP_OK}" != "true" ]; then
+        echo "fit-sync: MTP mount failed after 10 attempts" >&2
+        sleep 5
+        continue
+    fi
+
+    echo "fit-sync: MTP mounted at ${MOUNTPOINT}"
+
+    # ── Wait for GARMIN directory (retry up to 15×, 1 s each) ──────────────
+    GARMIN_DIR="${MOUNTPOINT}/Internal Storage/GARMIN"
+    GARMIN_FOUND=false
+    for attempt in $(seq 1 15); do
+        if [ -d "${GARMIN_DIR}" ]; then
+            GARMIN_FOUND=true
+            break
+        fi
+        echo "fit-sync: waiting for GARMIN directory (${attempt}/15)..."
+        sleep 1
+    done
+
+    if [ "${GARMIN_FOUND}" != "true" ]; then
+        echo "fit-sync: GARMIN directory not found after 15 s: ${GARMIN_DIR}" >&2
+        fusermount -u "${MOUNTPOINT}" 2>/dev/null || true
+        sleep 5
+        continue
+    fi
+
+    # ── Run fit-sync-usb (drop privileges via gosu) ─────────────────────────
+    echo "fit-sync: starting sync in ${GARMIN_DIR}"
+    SYNC_EXIT=0
+    ( cd "${GARMIN_DIR}" && \
+      gosu "${FIT_SYNC_UID}:${FIT_SYNC_GID}" \
+        /usr/local/libexec/fit-sync/fit-sync-usb \
+        -p /run/fit-sync/fit-sync-"${DEVICE}".pid . \
+    ) || SYNC_EXIT=$?
+
+    # ── Record result (REQ-006) ─────────────────────────────────────────────
+    if [ "${SYNC_EXIT}" -eq 0 ]; then
+        touch /run/fit-sync/last-sync-ok
+        STATUS="success"
+        echo "fit-sync: sync completed successfully"
+    else
+        touch /run/fit-sync/last-sync-fail
+        STATUS="failed (exit ${SYNC_EXIT})"
+        echo "fit-sync: sync ${STATUS}" >&2
+    fi
+
+    # ── ntfy notification (TASK-006 / REQ-007) ──────────────────────────────
+    if [ -n "${NTFY_URL:-}" ]; then
+        curl --silent --max-time 5 --retry 1 \
+            -H "Title: fit-sync ${STATUS}" \
+            -d "Device: ${DEVICE} | $(date -Iseconds)" \
+            "${NTFY_URL}" || true
+    fi
+
+    # ── Unmount ─────────────────────────────────────────────────────────────
+    fusermount -u "${MOUNTPOINT}" 2>/dev/null || true
+    echo "fit-sync: unmounted ${MOUNTPOINT}"
+
+    # ── Wait for device removal (poll until USB ID gone) ────────────────────
+    echo "fit-sync: waiting for device removal..."
+    while true; do
+        STILL_PRESENT=false
+        for usbdev in /sys/bus/usb/devices/*/; do
+            vendor=$(cat "${usbdev}idVendor" 2>/dev/null) || continue
+            product=$(cat "${usbdev}idProduct" 2>/dev/null) || continue
+            if [ "${vendor}" = "091e" ] && [ "${product}" = "5117" ]; then
+                STILL_PRESENT=true
+                break
+            fi
+        done
+        if [ "${STILL_PRESENT}" != "true" ]; then
+            break
+        fi
+        sleep 5
+    done
+
+    echo "fit-sync: device removed, ready for next connection"
+
+    # Debounce before next detect cycle
+    sleep 2
+done

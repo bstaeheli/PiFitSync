@@ -1,26 +1,20 @@
-# fit-sync service definition — add this to your existing docker-compose.yml.
+# fit-sync service definition — long-running daemon mode.
+#
+# The container runs permanently (restart: unless-stopped) and owns the full
+# USB/MTP/sync lifecycle: detect Garmin device → mount via jmtpfs → sync →
+# unmount → wait for removal → repeat.  No host-side MTP tools are needed.
 #
 # The image starts as root and drops to FIT_SYNC_UID:FIT_SYNC_GID via gosu in
 # the entrypoint — no rebuild needed to change the runtime UID.  Host
 # bind-mounted paths /var/lib/fit-sync and /etc/fit-sync must be owned by that
-# UID/GID — see readme.md for the migration procedure.
+# UID/GID — see readme.md for the setup procedure.
 #
 # Prerequisites on the host:
-#   - jmtpfs must be installed (apt-get install jmtpfs)
-#   - The Garmin device must be mounted by the host before this container runs
-#     (the existing udev + systemd mount services handle this)
+#   - Docker and Docker Compose
+#   - /var/lib/fit-sync and /etc/fit-sync created and owned by FIT_SYNC_UID:FIT_SYNC_GID
 #   - /etc/fit-sync/endurain.conf must exist on the host (mode 0600)
-#   - Host paths must be owned by FIT_SYNC_UID (default 1000) — see readme.md
 #
-# Triggering:
-#   The host-side systemd unit docker/sync-fenix7pro-docker.service.in
-#   starts this service when a Fenix 7 Pro is connected.  Run:
-#
-#     docker compose -f /path/to/compose.yml run --rm fit-sync
-#
-# Environment variable FIT_SYNC_DEVICE selects the mount point subdirectory
-# under /media (default: fenix7pro).  Add additional service blocks or
-# override the variable to support other devices from the same image.
+# The container requires privileged mode for FUSE mounts and USB device access.
 
 services:
   fit-sync:
@@ -28,23 +22,18 @@ services:
       context: ..
       dockerfile: Dockerfile
     image: fit-sync:latest
-    restart: "no"
+    restart: unless-stopped
+    privileged: true
     environment:
-      FIT_SYNC_DEVICE: "fenix7pro"  # match your device label in /media/
+      FIT_SYNC_DEVICE: "fenix7pro"  # device label for mountpoint /media/<device>
       FIT_SYNC_UID: "1000"           # UID that owns /var/lib/fit-sync and /etc/fit-sync
       FIT_SYNC_GID: "1000"           # GID that owns /var/lib/fit-sync and /etc/fit-sync
+      NTFY_URL: ""                   # optional ntfy topic URL (e.g. https://ntfy.sh/my-topic); leave empty to disable
     volumes:
-      # MTP filesystem mounted by the host — read-only inside the container.
-      # The source path must match FIT_SYNC_DEVICE above. To support a different
-      # device, update BOTH FIT_SYNC_DEVICE AND the /media/... source path here.
-      # Do NOT just override FIT_SYNC_DEVICE at run time without also updating
-      # the volume source — the wrong FUSE mount will be used.
+      # USB bus — the container detects and mounts Garmin devices internally.
       - type: bind
-        source: /media/fenix7pro
-        target: /media/fenix7pro
-        read_only: true
-        bind:
-          propagation: shared
+        source: /dev/bus/usb
+        target: /dev/bus/usb
 
       # State database and FIT file archive — writable, persists on host.
       - type: bind

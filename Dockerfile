@@ -25,10 +25,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libjsoncpp26 \
         libsqlite3-0 \
         gosu \
+        jmtpfs \
+        usbutils \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/fit-sync-usb /usr/local/libexec/fit-sync/fit-sync-usb
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
+
+HEALTHCHECK --interval=60s --timeout=10s --start-period=30s --retries=3 \
+  CMD test "$(( $(date +%s) - $(stat -c %Y /run/fit-sync/loop-alive 2>/dev/null || echo 0) ))" -lt 90
 
 ENTRYPOINT ["/entrypoint.sh"]
