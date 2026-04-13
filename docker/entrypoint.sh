@@ -120,14 +120,21 @@ while true; do
         continue
     fi
 
-    # ── Run fit-sync-usb (drop privileges via gosu) ─────────────────────────
-    echo "fit-sync: starting sync in ${GARMIN_DIR}"
+    # ── Run fit-sync-usb per relevant subdir (drop privileges via gosu) ────────
+    # Only scan Activity/ and Monitor/ — scanning the full GARMIN tree over
+    # slow MTP/FUSE traverses ~50 irrelevant directories.  fit-sync-usb filters
+    # by FIT file type anyway, but the directory walk itself is the bottleneck.
     SYNC_EXIT=0
-    ( cd "${GARMIN_DIR}" && \
-      gosu "${FIT_SYNC_UID}:${FIT_SYNC_GID}" \
-        /usr/local/libexec/fit-sync/fit-sync-usb \
-        -p /run/fit-sync/fit-sync-"${DEVICE}".pid . \
-    ) || SYNC_EXIT=$?
+    for subdir in Activity Monitor NewFiles; do
+        subdir_path="${GARMIN_DIR}/${subdir}"
+        [ -d "${subdir_path}" ] || continue
+        echo "fit-sync: scanning ${subdir}/"
+        ( cd "${subdir_path}" && \
+          gosu "${FIT_SYNC_UID}:${FIT_SYNC_GID}" \
+            /usr/local/libexec/fit-sync/fit-sync-usb \
+            -p /run/fit-sync/fit-sync-"${DEVICE}".pid . \
+        ) || SYNC_EXIT=$?
+    done
 
     # ── Record result (REQ-006) ─────────────────────────────────────────────
     if [ "${SYNC_EXIT}" -eq 0 ]; then

@@ -6,6 +6,22 @@
 # HINT: look for the device in /var/log/syslog and run  "sudo udevadm test
 # $DEVNAME" to test these rules.
 
+### Garmin MTP device — prevent GVFS/desktop auto-mount
+#
+# When running fit-sync in Docker, the container owns the USB device via
+# jmtpfs.  GVFS (GNOME) or KDE MTP daemons will claim the interface first and
+# prevent jmtpfs from opening it.  GVFS_IGNORE tells gvfs-mtp-volume-monitor
+# to leave this device alone.
+#
+# Install on the Docker host (NOT inside the container):
+#   sudo cp /etc/fit-sync/99-garmin-no-gvfs.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+#   # Then replug the watch.
+#
+# On Raspberry Pi (no desktop), this rule is not needed.
+#
+SUBSYSTEM=="usb", ACTION=="add", ATTR{idVendor}=="091e", ATTR{idProduct}=="5117", ENV{GVFS_IGNORE}="1"
+
 ### ANT Usb stick rules
 
 # Change the mode of the Dynastream ANT UsbStick2 so all users can read and

@@ -1,0 +1,17 @@
+# Prevent GVFS/desktop MTP daemons from auto-claiming the Garmin watch.
+#
+# When fit-sync runs in Docker, jmtpfs inside the container needs exclusive
+# access to the USB device.  Without this rule, GVFS (on GNOME desktops) or
+# KDE MTP will claim the USB interface first and jmtpfs will abort with:
+#
+#   libusb_claim_interface() reports device is busy
+#   LIBMTP PANIC: Unable to initialize device
+#
+# Install on the Docker host (not needed on Raspberry Pi / headless servers):
+#
+#   sudo cp docker/99-garmin-no-gvfs.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+#
+# Then replug the watch — GVFS will no longer touch it.
+#
+SUBSYSTEM=="usb", ACTION=="add", ATTR{idVendor}=="091e", ATTR{idProduct}=="5117", ENV{GVFS_IGNORE}="1"
