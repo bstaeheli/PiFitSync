@@ -85,7 +85,7 @@ while true; do
     # ── Wait for MTP readiness (retry up to 10×, 1 s each) ─────────────────
     MTP_OK=false
     for attempt in $(seq 1 10); do
-        if jmtpfs -o allow_other "-device=${BUSNUM},${DEVNUM}" "${MOUNTPOINT}" 2>/dev/null; then
+        if jmtpfs -o allow_other "-device=${BUSNUM},${DEVNUM}" "${MOUNTPOINT}"; then
             MTP_OK=true
             break
         fi

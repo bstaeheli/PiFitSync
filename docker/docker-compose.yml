@@ -42,6 +42,12 @@ services:
       FIT_SYNC_GID: "1000"            # GID that owns data/fit-sync/ on the host
       NTFY_URL: ""                    # optional: https://ntfy.sh/your-topic  (leave empty to disable)
 
+    devices:
+      # FUSE device — required for jmtpfs to mount the MTP filesystem.
+      # Even with privileged: true, /dev/fuse must be explicitly listed on
+      # some hosts to ensure libfuse can open it (otherwise jmtpfs aborts).
+      - /dev/fuse:/dev/fuse
+
     volumes:
       # USB bus — container detects and mounts Garmin devices internally.
       - type: bind

@@ -29,6 +29,10 @@ services:
       FIT_SYNC_UID: "1000"           # UID that owns /var/lib/fit-sync and /etc/fit-sync
       FIT_SYNC_GID: "1000"           # GID that owns /var/lib/fit-sync and /etc/fit-sync
       NTFY_URL: ""                   # optional ntfy topic URL (e.g. https://ntfy.sh/my-topic); leave empty to disable
+    devices:
+      # FUSE device — required for jmtpfs to mount the MTP filesystem.
+      - /dev/fuse:/dev/fuse
+
     volumes:
       # USB bus — the container detects and mounts Garmin devices internally.
       - type: bind
