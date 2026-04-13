@@ -124,23 +124,22 @@ while true; do
     # Pass Activity and Monitor as explicit start directories so the binary
     # skips the ~50 irrelevant GARMIN subdirectories over slow MTP/FUSE.
     # fit-sync-usb now accepts multiple DIR arguments in a single invocation.
-    echo "fit-sync: starting sync in ${GARMIN_DIR}"
     SYNC_EXIT=0
-    SCAN_DIRS=""
+    SCAN_DIRS=()
     for subdir in Activity Monitor; do
-        [ -d "${GARMIN_DIR}/${subdir}" ] && SCAN_DIRS="${SCAN_DIRS} ${GARMIN_DIR}/${subdir}"
+        [ -d "${GARMIN_DIR}/${subdir}" ] && SCAN_DIRS+=("${GARMIN_DIR}/${subdir}")
     done
-    if [ -z "${SCAN_DIRS}" ]; then
+    if [ ${#SCAN_DIRS[@]} -eq 0 ]; then
         echo "fit-sync: no Activity or Monitor directories found under ${GARMIN_DIR}" >&2
         fusermount -u "${MOUNTPOINT}" 2>/dev/null || true
         sleep 5
         continue
     fi
-    # shellcheck disable=SC2086
+    echo "fit-sync: starting sync: ${SCAN_DIRS[*]}"
     gosu "${FIT_SYNC_UID}:${FIT_SYNC_GID}" \
         /usr/local/libexec/fit-sync/fit-sync-usb \
         -p /run/fit-sync/fit-sync-"${DEVICE}".pid \
-        ${SCAN_DIRS} || SYNC_EXIT=$?
+        "${SCAN_DIRS[@]}" || SYNC_EXIT=$?
 
     # ── Record result (REQ-006) ─────────────────────────────────────────────
     if [ "${SYNC_EXIT}" -eq 0 ]; then
