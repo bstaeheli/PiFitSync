@@ -518,7 +518,7 @@ int main(int argc, char **argv)
             g_PidFile = optarg;
             break;
         case 'h':
-            std::cerr << "Usage: " << argv[0] << " [-p PID_FILE] [-a] [-d] DIR\n";
+            std::cerr << "Usage: " << argv[0] << " [-p PID_FILE] [-a] [-d] DIR [DIR...]\n";
             return 1;
             break;
         default:
@@ -533,6 +533,8 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    // All remaining arguments are directories to scan.
+    // daemon mode only uses the first directory as the working directory.
     char *dir = argv[optind];
 
     if (g_DaemonMode)
@@ -563,7 +565,8 @@ int main(int argc, char **argv)
     InitializeEndurain();
 
     try {
-        g_DelayedDirs.push(dir);
+        for (int i = optind; i < argc; ++i)
+            g_DelayedDirs.push(argv[i]);
         while(! g_DelayedDirs.empty()) {
             auto path = g_DelayedDirs.front();
             g_DelayedDirs.pop();
