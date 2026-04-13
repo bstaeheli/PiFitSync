@@ -1,0 +1,66 @@
+# PiFitSync — production Docker Compose
+#
+# Data is stored relative to this file under ./data/ so the entire stack
+# can be backed up or moved with a single directory.
+#
+# Directory layout (auto-created on first run via entrypoint, but you must
+# create them before the first start with correct ownership — see below):
+#
+#   docker/data/
+#     fit-sync/lib/   →  /var/lib/fit-sync  (FIT archive + Endurain state DB)
+#     fit-sync/etc/   →  /etc/fit-sync      (endurain.conf, mode 0600)
+#
+# First-run setup (replace 1000 with your chosen UID/GID):
+#
+#   mkdir -p docker/data/fit-sync/lib docker/data/fit-sync/etc
+#   sudo chown -R 1000:1000 docker/data/fit-sync/
+#   sudo install -o 1000 -g 1000 -m 0600 /dev/null docker/data/fit-sync/etc/endurain.conf
+#   # then fill in endurain.conf — see readme.md for the format
+#
+# Start / stop:
+#
+#   docker compose -f docker/docker-compose.yml up -d
+#   docker compose -f docker/docker-compose.yml down
+#
+# Health check:
+#
+#   docker inspect --format='{{.State.Health.Status}}' fit-sync
+
+services:
+  fit-sync:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: fit-sync:latest
+    container_name: fit-sync
+    restart: unless-stopped
+    privileged: true                  # required for FUSE (jmtpfs) and USB device access
+
+    environment:
+      FIT_SYNC_DEVICE: "fenix7pro"    # device label → mountpoint /media/<device>
+      FIT_SYNC_UID: "1000"            # UID that owns data/fit-sync/ on the host
+      FIT_SYNC_GID: "1000"            # GID that owns data/fit-sync/ on the host
+      NTFY_URL: ""                    # optional: https://ntfy.sh/your-topic  (leave empty to disable)
+
+    volumes:
+      # USB bus — container detects and mounts Garmin devices internally.
+      - type: bind
+        source: /dev/bus/usb
+        target: /dev/bus/usb
+
+      # FIT file archive + Endurain state DB (writable).
+      - type: bind
+        source: ./data/fit-sync/lib
+        target: /var/lib/fit-sync
+
+      # Endurain credentials (read-only inside the container).
+      - type: bind
+        source: ./data/fit-sync/etc
+        target: /etc/fit-sync
+        read_only: true
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
