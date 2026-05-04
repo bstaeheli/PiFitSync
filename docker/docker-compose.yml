@@ -66,6 +66,9 @@ services:
         target: /var/lib/fit-sync
     # Prefer Docker secrets or a local .env file for ENDURAIN_* and APPRISE_* values.
 
+    extra_hosts:
+      - "endurain.hab.ooo:10.21.1.20"
+
     logging:
       driver: "json-file"
       options:
