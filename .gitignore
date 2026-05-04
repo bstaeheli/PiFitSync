@@ -1,5 +1,9 @@
 # -*- mode: conf -*-
 
+# Environment configuration and secrets
+.env
+.env.local
+
 # Docker data
 docker/data/
 docker/docker-compose.yml
