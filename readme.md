@@ -106,9 +106,8 @@ change both variables in the compose `environment:` block.
 
 ## Integrate into your existing Docker Compose
 
-Copy the service definition from `docker/docker-compose.fit-sync.yml` into
-your own `docker-compose.yml`.  Adjust the `source` paths if your host layout
-differs.
+Copy the service definition from `docker/docker-compose.yml` into your own
+`docker-compose.yml`.  Adjust the `source` paths if your host layout differs.
 
 > **Note:** The service requires `privileged: true` for FUSE mounts and USB
 > device access inside the container.  A follow-up plan may narrow this to
