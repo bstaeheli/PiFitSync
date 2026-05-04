@@ -861,7 +861,7 @@ bool EndurainUploadStateStore::HasUploaded(const EndurainUploadRecord &record) c
         m_Db,
         "select 1 from endurain_uploaded_files"
         " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
-        " and identity_version = ? and file_name = ? and content_hash = ?");
+        " and identity_version = ? and file_name = ? and content_hash = ? and uploaded_at IS NOT NULL");
 
     sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(normalized.device_serial));
     sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(normalized.fit_time_created));
