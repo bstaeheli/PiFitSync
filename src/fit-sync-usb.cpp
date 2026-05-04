@@ -115,8 +115,9 @@ std::string ComputeContentHash(const Buffer &fit_file)
     return content_hash.str();
 }
 
-EndurainUploadRecord BuildReplayRecord(const fit::FitFileId &fid, const std::string &file_name, const std::string &content_hash, const FitSync::EndurainUploadStateStore *store)
+EndurainUploadRecord BuildReplayRecord(const fit::FitFileId &fid, const std::string &file_name, const std::string &content_hash)
 {
+    // v2-only: always identity_version=2
     EndurainUploadRecord record = {
         static_cast<unsigned>(fid.SerialNumber.value),
         fid.TimeCreated.value,
@@ -125,11 +126,6 @@ EndurainUploadRecord BuildReplayRecord(const fit::FitFileId &fid, const std::str
         content_hash,
         2,
     };
-    
-    if (store) {
-        record.identity_version = store->DetermineIdentityVersion(record);
-    }
-    
     return record;
 }
 
@@ -222,7 +218,6 @@ void InitializeEndurain()
         run_state->config = config_result.config;
         run_state->store = std::make_unique<EndurainUploadStateStore>(
             EndurainUploadStateStore::Open(GetDefaultEndurainStateDbPath()));
-        run_state->store->PurgeMonitoringRecords();
         run_state->client = std::make_unique<EndurainClient>(run_state->config);
         run_state->workflow.enabled = true;
     }
@@ -271,7 +266,7 @@ void ProcessFitFile(const std::string &path)
         if (g_EndurainRunState && g_EndurainRunState->store) {
             upload_workflow = &g_EndurainRunState->workflow;
             g_EndurainRunState->store->NoteReplaySeen(
-                BuildReplayRecord(fid, BaseName(path), content_hash, g_EndurainRunState->store.get()));
+                BuildReplayRecord(fid, BaseName(path), content_hash));
         }
 
         if (ProcessParsedFitFile(path, fit_file, fid, g_AllFiles, upload_workflow)) {
@@ -290,7 +285,7 @@ void ProcessFitFile(const std::string &path)
                 return;
             }
             else if (file_type == FST_ACTIVITY && g_EndurainRunState && g_EndurainRunState->store) {
-                const EndurainUploadRecord record = BuildReplayRecord(fid, BaseName(path), content_hash, g_EndurainRunState->store.get());
+                const EndurainUploadRecord record = BuildReplayRecord(fid, BaseName(path), content_hash);
                 const std::time_t retention_seconds = GetReplayRetentionSeconds();
                 if (g_EndurainRunState->store->ShouldDeleteUploadedFile(record, std::time(nullptr), retention_seconds)) {
                     RemoveFile(path);

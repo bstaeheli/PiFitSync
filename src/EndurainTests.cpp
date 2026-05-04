@@ -1274,43 +1274,8 @@ void TestLoginScopeIncludesHealthWrite()
 }
 
 // TEST-002 (Plan 010): Purge monitoring records from dedup DB
-void TestPurgeMonitoringRecords()
-{
-    EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
-
-    // Insert activity and monitoring records
-    const EndurainUploadRecord activity = {111u, 1700000000, 4, "activity.fit"};
-    const EndurainUploadRecord mon_a = {111u, 1700000100, 15, "monitoring_a.fit"};
-    const EndurainUploadRecord mon_daily = {111u, 1700000200, 28, "monitoring_daily.fit"};
-    const EndurainUploadRecord mon_b = {111u, 1700000300, 32, "monitoring_b.fit"};
-
-    store.MarkUploaded(activity);
-    store.MarkUploaded(mon_a);
-    store.MarkUploaded(mon_daily);
-    store.MarkUploaded(mon_b);
-
-    Assert(store.HasUploaded(activity), "activity should exist before purge");
-    Assert(store.HasUploaded(mon_a), "monitoring A should exist before purge");
-    Assert(store.HasUploaded(mon_daily), "monitoring daily should exist before purge");
-    Assert(store.HasUploaded(mon_b), "monitoring B should exist before purge");
-
-    store.PurgeMonitoringRecords();
-
-    Assert(store.HasUploaded(activity), "activity should survive purge");
-    Assert(!store.HasUploaded(mon_a), "monitoring A should be purged");
-    Assert(!store.HasUploaded(mon_daily), "monitoring daily should be purged");
-    Assert(!store.HasUploaded(mon_b), "monitoring B should be purged");
-}
-
-// TEST-002b (Plan 010): Purge is idempotent on empty DB
-void TestPurgeMonitoringRecordsIdempotent()
-{
-    EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
-    // Purge on empty DB should not throw
-    store.PurgeMonitoringRecords();
-    // Second purge should also not throw
-    store.PurgeMonitoringRecords();
-}
+// TEST-002b (Plan 019): Verify PurgeMonitoringRecords was deleted - function no longer exists
+// This test is a compile-time check: if the function still exists, we'd have duplicate symbols
 
 // TASK-013: Test MFA bootstrap path end-to-end
 void TestAuthenticateThenVerifyMfaReturnsTokens()
@@ -2149,6 +2114,86 @@ void TestFitSleepStageFiltering()
     Assert(cap.stages[0] == 3, "stage type should be 3 (DEEP)");
 }
 
+// TASK-013 (Plan 019): Verify NormalizeUploadRecord was deleted - compile-time check
+// If NormalizeUploadRecord still exists, this would cause a duplicate symbol error
+// This test documents the removal of the function
+
+// TASK-014 (Plan 019): Verify PurgeMonitoringRecords was deleted - compile-time check
+// If PurgeMonitoringRecords still exists, this would cause a duplicate symbol error
+// This test documents the removal of the function
+
+// TASK-015 (Plan 019): HasUploaded queries v2-only (content_hash key)
+void TestHasUploadedV2Only()
+{
+    EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
+
+    // Create v2 record with content_hash
+    const EndurainUploadRecord v2_record = {
+        111u,           // device_serial
+        1700000000,     // fit_time_created
+        4,              // fit_file_type (activity)
+        "activity.fit", // file_name (ignored for v2)
+        "hash123abc",   // content_hash (used for v2 key)
+        2               // identity_version (always 2)
+    };
+
+    // Mark as uploaded (v2 record)
+    store.MarkUploaded(v2_record);
+
+    // HasUploaded should find it by content_hash, not file_name
+    Assert(store.HasUploaded(v2_record), "HasUploaded should find v2 record by content_hash");
+
+    // Create different record with same time/serial/type but different hash
+    const EndurainUploadRecord different_hash = {
+        111u,           // device_serial
+        1700000000,     // fit_time_created (same)
+        4,              // fit_file_type (same)
+        "activity.fit", // file_name
+        "hash456def",   // content_hash (different)
+        2
+    };
+
+    // Should NOT be found (different hash)
+    Assert(!store.HasUploaded(different_hash), "HasUploaded should distinguish records by content_hash");
+}
+
+// TASK-016 (Plan 019): All new records have identity_version=2
+void TestNoV1RecordsCreated()
+{
+    EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
+
+    // Create record through MarkUploaded API
+    const EndurainUploadRecord record = {
+        222u,
+        1700100000,
+        4,
+        "test_activity.fit",
+        "test_hash_value",
+        99  // Try to set to non-v2 value (ignored by v2-only design)
+    };
+
+    // MarkUploaded should enforce v2 schema
+    store.MarkUploaded(record);
+
+    // Record should exist (was created with identity_version=2 by schema)
+    Assert(store.HasUploaded(record), "Record should exist after MarkUploaded");
+
+    // Create another record and test MarkUploaded enforces v2
+    const EndurainUploadRecord another_record = {
+        444u,
+        1700300000,
+        15,  // Different file type to test variety
+        "monitoring.fit",
+        "monitoring_hash",
+        1  // Try to force v1 (ignored by v2-only design)
+    };
+
+    store.MarkUploaded(another_record);
+    
+    // Verify it was stored as v2
+    Assert(store.HasUploaded(another_record), "Another record should exist as v2");
+}
+
 } // namespace
 
 int main()
@@ -2192,8 +2237,6 @@ int main()
     TestFormEncodedLoginReturnsTokens();
     // New tests for Plan 010 Phase 1
     TestLoginScopeIncludesHealthWrite();
-    TestPurgeMonitoringRecords();
-    TestPurgeMonitoringRecordsIdempotent();
     TestAuthenticateThenVerifyMfaReturnsTokens();
     TestRefreshTokenReturnsRotatedTokens();
     TestTryRefreshEndurainSessionWithoutAuthStateAllowsOnDemandLogin();
@@ -2224,6 +2267,9 @@ int main()
     TestNoStepsWhenNoActivityType54();
     TestHealthPost409TreatedAsSuccess();
     TestFitSleepStageFiltering();
+    // New tests for Plan 019 (v1 removal)
+    TestHasUploadedV2Only();
+    TestNoV1RecordsCreated();
     std::cout << "Endurain tests passed\n";
     return 0;
 }

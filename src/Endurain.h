@@ -133,8 +133,6 @@ public:
     void MarkUploaded(const EndurainUploadRecord &record, std::time_t uploaded_at = 0);
     void NoteReplaySeen(const EndurainUploadRecord &record, std::time_t seen_at = 0);
     bool ShouldDeleteUploadedFile(const EndurainUploadRecord &record, std::time_t now, std::time_t min_retention_seconds) const;
-    void PurgeMonitoringRecords();
-    unsigned DetermineIdentityVersion(const EndurainUploadRecord &record) const;
 
     bool HasHealthUpload(unsigned device_serial, const std::string &type, const std::string &date) const;
     void MarkHealthUploaded(unsigned device_serial, const std::string &type, const std::string &date);
