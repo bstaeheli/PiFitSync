@@ -389,7 +389,7 @@ void ProcessFitFile(const std::string &path)
         auto file_type = static_cast<AntfsFileSubType>(fid.Type.value);
         const std::string content_hash = ComputeContentHash(fit_file);
         EndurainUploadWorkflow *upload_workflow = nullptr;
-        if (g_EndurainRunState) {
+        if (g_EndurainRunState && g_EndurainRunState->store) {
             upload_workflow = &g_EndurainRunState->workflow;
             g_EndurainRunState->store->NoteReplaySeen(
                 BuildReplayRecord(fid, BaseName(path), content_hash));
@@ -407,7 +407,7 @@ void ProcessFitFile(const std::string &path)
             else
                 std::cout << path << " went into " << target.str() << "\n";
 
-            if (IsMonitoringFileType(file_type) && g_EndurainRunState) {
+            if (IsMonitoringFileType(file_type) && g_EndurainRunState && g_EndurainRunState->store) {
                 if (TryUploadMonitorHealth(fid, fit_file, *g_EndurainRunState)) {
                     const EndurainUploadRecord record = BuildReplayRecord(fid, BaseName(path), content_hash);
                     g_EndurainRunState->store->MarkUploaded(record);
@@ -418,7 +418,7 @@ void ProcessFitFile(const std::string &path)
                     }
                 }
             }
-            else if (file_type == FST_ACTIVITY && g_EndurainRunState) {
+            else if (file_type == FST_ACTIVITY && g_EndurainRunState && g_EndurainRunState->store) {
                 const EndurainUploadRecord record = BuildReplayRecord(fid, BaseName(path), content_hash);
                 const std::time_t retention_seconds = GetReplayRetentionSeconds();
                 if (g_EndurainRunState->store->ShouldDeleteUploadedFile(record, std::time(nullptr), retention_seconds)) {

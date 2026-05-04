@@ -34,19 +34,19 @@ services:
     privileged: true                  # required for FUSE (jmtpfs) and USB device access
 
     environment:
-      FIT_SYNC_DEVICE: "fenix7pro"    # device label → mountpoint /media/<device>
-      FIT_SYNC_UID: "1000"            # UID that owns data/fit-sync/ on the host
-      FIT_SYNC_GID: "1000"            # GID that owns data/fit-sync/ on the host
-      FIT_SYNC_RETENTION_DAYS: ""     # optional: delete replayed local files after confirmed upload + N days
-      # ── Endurain upload (env-var config, Plan 017) ──
-      ENDURAIN_URL: ""                # required: https://endurain.example (leave empty to disable)
-      ENDURAIN_USERNAME: ""           # required when ENDURAIN_URL is set
-      ENDURAIN_PASSWORD: ""           # required when ENDURAIN_URL is set
-      ENDURAIN_ENABLED: "true"        # optional: set to "false" to disable upload
-      ENDURAIN_VERIFY_TLS: "true"     # optional: set to "false" to skip TLS verification
-      # ── Apprise notifications (Plan 017) ──
-      APPRISE_INFO_URLS: ""           # optional: comma- or space-separated Apprise URLs for info events
-      APPRISE_ERROR_URLS: ""          # optional: comma- or space-separated Apprise URLs for failure events
+      FIT_SYNC_DEVICE: "${FIT_SYNC_DEVICE:-fenix7pro}"    # device label → mountpoint /media/<device>
+      FIT_SYNC_UID: "${FIT_SYNC_UID:-1000}"               # UID that owns data/fit-sync/ on the host
+      FIT_SYNC_GID: "${FIT_SYNC_GID:-1000}"               # GID that owns data/fit-sync/ on the host
+      FIT_SYNC_RETENTION_DAYS: "${FIT_SYNC_RETENTION_DAYS:-}"  # optional: delete replayed local files after confirmed upload + N days
+      # ── Endurain upload ──
+      ENDURAIN_URL: "${ENDURAIN_URL:-}"                   # required: https://endurain.example (leave empty to disable)
+      ENDURAIN_USERNAME: "${ENDURAIN_USERNAME:-}"         # required when ENDURAIN_URL is set
+      ENDURAIN_PASSWORD: "${ENDURAIN_PASSWORD:-}"         # required when ENDURAIN_URL is set
+      ENDURAIN_ENABLED: "${ENDURAIN_ENABLED:-true}"       # optional: set to "false" to disable upload
+      ENDURAIN_VERIFY_TLS: "${ENDURAIN_VERIFY_TLS:-true}" # optional: set to "false" to skip TLS verification
+      # ── Apprise notifications ──
+      APPRISE_INFO_URLS: "${APPRISE_INFO_URLS:-}"         # optional: comma- or space-separated Apprise URLs for info events
+      APPRISE_ERROR_URLS: "${APPRISE_ERROR_URLS:-}"       # optional: comma- or space-separated Apprise URLs for failure events
 
     devices:
       # FUSE device — required for jmtpfs to mount the MTP filesystem.
