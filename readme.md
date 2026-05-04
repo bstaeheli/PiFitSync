@@ -225,7 +225,7 @@ elapsed. Leaving the variable unset keeps retention disabled.
 **After upgrading**, re-run the bootstrap inside the container to obtain a
 token with the `health:write` scope (required for health data upload):
 
-    docker compose -f docker/docker-compose.yml exec fit-sync \
+    docker compose -f docker/docker-compose.yml exec -u 1000 fit-sync \
       /usr/local/libexec/fit-sync/fit-sync-usb --endurain-login
 
 ## CLI help and headless modes
