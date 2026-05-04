@@ -1098,6 +1098,20 @@ void TestProcessParsedFitFileDisabledEndurainStillCopiesMonitoring()
     AssertFileExists(BuildStoredFilePath(monitoring_fid, FST_MONITORING_A, "/device/MONITOR3.FIT"));
 }
 
+void TestMonitoringFilesRemainArchiveOnly()
+{
+    Assert(ShouldArchiveWithoutEndurainPostProcessing(FST_MONITORING_A),
+        "monitoring A should remain archive-only");
+    Assert(ShouldArchiveWithoutEndurainPostProcessing(FST_MONITORING_DAILY),
+        "monitoring daily should remain archive-only");
+    Assert(ShouldArchiveWithoutEndurainPostProcessing(FST_MONITORING_B),
+        "monitoring B should remain archive-only");
+    Assert(!ShouldArchiveWithoutEndurainPostProcessing(FST_ACTIVITY),
+        "activity should not be archive-only");
+    Assert(!ShouldArchiveWithoutEndurainPostProcessing(FST_WORKOUT),
+        "workout should not be archive-only");
+}
+
 void TestUploadWorkflowAuthFailureDoesNotBlockLaterCopies()
 {
     ScopedTempDir temp_dir;
@@ -2168,6 +2182,7 @@ int main()
     TestProcessParsedFitFileCopiesActivityAndMonitoringByDefault();
     TestProcessParsedFitFileSkipsMonitoringUploadAndPreservesActivityUpload();
     TestProcessParsedFitFileDisabledEndurainStillCopiesMonitoring();
+    TestMonitoringFilesRemainArchiveOnly();
     TestUploadWorkflowAuthFailureDoesNotBlockLaterCopies();
     TestUploadWorkflowTransientUploadFailureDoesNotDisableLaterUploads();
     TestUploadWorkflowStateReadFailureDisablesLaterUploads();

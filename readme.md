@@ -197,21 +197,20 @@ unwritable or corrupt, uploads are disabled for that run and local FIT file
 copying continues.
 
 Monitor FIT files (steps, sleep, heart rate) are copied to local storage.
-Steps and sleep data are also parsed from Monitor FIT files and uploaded to
-Endurain via `POST /api/v1/health/steps` and `POST /api/v1/health/sleep`.
-Successfully uploaded health records are deduplicated in a separate SQLite
-table to avoid re-sending data across runs.
+They are currently archived only and are not uploaded to Endurain yet. Their
+contents can be parsed and distributed to dedicated Endurain API endpoints in a
+later phase.
 
 Refresh-token state is stored in `/var/lib/fit-sync/endurain-auth-state.json`.
 
-Archived Activity and Monitoring FIT files can be replayed without a device by
-running:
+Archived FIT files can be replayed without a device by running:
 
     /usr/local/libexec/fit-sync/fit-sync-usb --replay
 
 By default replay scans the whole archive under `/var/lib/fit-sync/FitSync`.
 You can limit it to specific archive roots by passing one or more directories
-after `--replay`.
+after `--replay`. Replay currently attempts Endurain upload only for archived
+Activity FIT files. Monitoring FIT files remain local archive only.
 
 Refresh-only mode uses the persisted refresh token and never falls back to
 username/password authentication:
@@ -238,7 +237,7 @@ Supported modes are:
 
 - Default sync mode for mounted GARMIN directories
 - `--endurain-login` for interactive bootstrap
-- `--replay` for replaying archived FIT files to Endurain
+- `--replay` for replaying archived Activity FIT files to Endurain
 - `--refresh` for proactive token refresh using the persisted refresh token only
 
 `-h` and `--help` always print help and exit with status `0`, even if other

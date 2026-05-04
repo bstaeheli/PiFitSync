@@ -44,6 +44,7 @@ private:
 };
 
 bool ShouldCopyFitFile(AntfsFileSubType file_type, bool all_files);
+bool ShouldArchiveWithoutEndurainPostProcessing(AntfsFileSubType file_type);
 bool ProcessParsedFitFile(
     const std::string &path,
     const Buffer &fit_file,

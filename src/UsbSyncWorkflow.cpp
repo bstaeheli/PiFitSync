@@ -200,6 +200,11 @@ bool ShouldCopyFitFile(AntfsFileSubType file_type, bool all_files)
     return all_files || file_type == FST_ACTIVITY || IsMonitoringFileType(file_type);
 }
 
+bool ShouldArchiveWithoutEndurainPostProcessing(AntfsFileSubType file_type)
+{
+    return IsMonitoringFileType(file_type);
+}
+
 bool ProcessParsedFitFile(
     const std::string &path,
     const Buffer &fit_file,

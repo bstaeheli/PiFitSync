@@ -190,132 +190,6 @@ struct EndurainRunState {
 
 std::unique_ptr<EndurainRunState> g_EndurainRunState;
 
-// Collects step and sleep health data from a Monitor FIT file.
-class MonitorHealthBuilder : public fit::FitBuilder
-{
-public:
-    void OnFitMonitoringStep(const fit::FitMonitoringStep &msg) override
-    {
-        if (msg.ActivityType.value == 54 && !msg.StepDelta.isNA())
-            m_TotalSteps += static_cast<int>(msg.StepDelta.value);
-    }
-
-    void OnFitSleepSummary(const fit::FitSleepSummary &msg) override
-    {
-        // GMN 407 appears twice per file with identical data — accept first only
-        if (m_SleepSummary.SleepStart.isNA())
-            m_SleepSummary = msg;
-    }
-
-    void OnFitSleepStage(const fit::FitSleepStage &msg) override
-    {
-        std::string stage_type;
-        if (msg.StageType.value == 3)      stage_type = "DEEP";
-        else if (msg.StageType.value == 4) stage_type = "REM";
-        else return;
-
-        FitSync::HealthSleepStage stage;
-        stage.stage_type       = stage_type;
-        stage.duration_seconds = static_cast<int>(msg.DurationMinutes.value) * 60;
-        stage.start_time_gmt   = FitSync::FormatIso8601Utc(
-            static_cast<std::time_t>(msg.Timestamp.value));
-        stage.end_time_gmt     = FitSync::FormatIso8601Utc(
-            static_cast<std::time_t>(msg.Timestamp.value) + stage.duration_seconds);
-        m_SleepStages.push_back(stage);
-    }
-
-    int TotalSteps() const { return m_TotalSteps; }
-    bool HasSleepData() const { return !m_SleepSummary.SleepStart.isNA(); }
-    const fit::FitSleepSummary& SleepSummary() const { return m_SleepSummary; }
-    const std::vector<FitSync::HealthSleepStage>& SleepStages() const { return m_SleepStages; }
-
-private:
-    int m_TotalSteps = 0;
-    fit::FitSleepSummary m_SleepSummary;
-    std::vector<FitSync::HealthSleepStage> m_SleepStages;
-};
-
-bool TryUploadMonitorHealth(
-    const fit::FitFileId &fid,
-    Buffer &data,
-    EndurainRunState &state)
-{
-    if (!state.workflow.enabled || state.workflow.access_token.empty())
-        return false;
-
-    MonitorHealthBuilder builder;
-    try {
-        ReadFitMessages(data, &builder);
-    }
-    catch (const std::exception &e) {
-        LogError(std::string("Monitor FIT parse error (health upload skipped): ") + e.what());
-        return false;
-    }
-
-    const unsigned serial = fid.SerialNumber.value;
-    const std::string &token = state.workflow.access_token;
-
-    bool uploaded_or_already_present = false;
-
-    if (builder.TotalSteps() > 0) {
-        const std::string date = FitSync::FormatDateUtc(
-            static_cast<std::time_t>(fid.TimeCreated.value));
-        try {
-            if (!state.store->HasHealthUpload(serial, "steps", date)) {
-                FitSync::HealthStepsRequest req;
-                req.date   = date;
-                req.steps  = builder.TotalSteps();
-                req.source = "garmin";
-                state.client->PostHealthSteps(req, token);
-                state.store->MarkHealthUploaded(serial, "steps", date);
-                std::ostringstream msg;
-                msg << "Uploaded " << builder.TotalSteps()
-                    << " steps for " << date << " to Endurain";
-                LogInfo(msg.str());
-                uploaded_or_already_present = true;
-            }
-            else {
-                uploaded_or_already_present = true;
-            }
-        }
-        catch (const std::exception &e) {
-            LogError(std::string("Endurain health/steps upload failed: ") + e.what());
-        }
-    }
-
-    if (builder.HasSleepData()) {
-        const fit::FitSleepSummary &sum = builder.SleepSummary();
-        const std::string sleep_date = FitSync::FormatDateUtc(
-            static_cast<std::time_t>(sum.SleepStart.value));
-        try {
-            if (!state.store->HasHealthUpload(serial, "sleep", sleep_date)) {
-                FitSync::HealthSleepRequest req;
-                req.date                 = sleep_date;
-                req.sleep_start_time_gmt = FitSync::FormatIso8601Utc(
-                    static_cast<std::time_t>(sum.SleepStart.value));
-                req.sleep_end_time_gmt   = FitSync::FormatIso8601Utc(
-                    static_cast<std::time_t>(sum.SleepEnd.value));
-                req.total_sleep_seconds  = static_cast<int>(sum.TotalMinutes.value) * 60;
-                req.deep_sleep_seconds   = static_cast<int>(sum.DeepMinutes.value) * 60;
-                req.sleep_stages         = builder.SleepStages();
-                req.source               = "garmin";
-                state.client->PostHealthSleep(req, token);
-                state.store->MarkHealthUploaded(serial, "sleep", sleep_date);
-                LogInfo("Uploaded sleep data for " + sleep_date + " to Endurain");
-                uploaded_or_already_present = true;
-            }
-            else {
-                uploaded_or_already_present = true;
-            }
-        }
-        catch (const std::exception &e) {
-            LogError(std::string("Endurain health/sleep upload failed: ") + e.what());
-        }
-    }
-
-    return uploaded_or_already_present;
-}
-
 void InitializeEndurain()
 {
     auto run_state = std::make_unique<EndurainRunState>();
@@ -407,16 +281,8 @@ void ProcessFitFile(const std::string &path)
             else
                 std::cout << path << " went into " << target.str() << "\n";
 
-            if (IsMonitoringFileType(file_type) && g_EndurainRunState && g_EndurainRunState->store) {
-                if (TryUploadMonitorHealth(fid, fit_file, *g_EndurainRunState)) {
-                    const EndurainUploadRecord record = BuildReplayRecord(fid, BaseName(path), content_hash);
-                    g_EndurainRunState->store->MarkUploaded(record);
-                    const std::time_t retention_seconds = GetReplayRetentionSeconds();
-                    if (g_EndurainRunState->store->ShouldDeleteUploadedFile(record, std::time(nullptr), retention_seconds)) {
-                        RemoveFile(path);
-                        LogInfo("Deleted replayed file after retention interval: " + path);
-                    }
-                }
+            if (ShouldArchiveWithoutEndurainPostProcessing(file_type)) {
+                return;
             }
             else if (file_type == FST_ACTIVITY && g_EndurainRunState && g_EndurainRunState->store) {
                 const EndurainUploadRecord record = BuildReplayRecord(fid, BaseName(path), content_hash);
