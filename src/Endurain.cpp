@@ -857,28 +857,36 @@ void EndurainUploadStateStore::EnsureSchema()
 bool EndurainUploadStateStore::HasUploaded(const EndurainUploadRecord &record) const
 {
     const NormalizedUploadRecord normalized = NormalizeUploadRecord(record);
-    SqliteStatement statement(
-        m_Db,
-        "select 1 from endurain_uploaded_files"
-        " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
-        " and identity_version = ? and file_name = ? and content_hash = ? and uploaded_at IS NOT NULL");
+    
+    if (normalized.identity_version == 1) {
+        SqliteStatement statement(
+            m_Db,
+            "select 1 from endurain_uploaded_files"
+            " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
+            " and identity_version = 1 and file_name = ? and uploaded_at IS NOT NULL");
 
-    sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(normalized.device_serial));
-    sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(normalized.fit_time_created));
-    sqlite3_bind_int(statement.Get(), 3, normalized.fit_file_type);
-    sqlite3_bind_int(statement.Get(), 4, normalized.identity_version);
-    sqlite3_bind_text(statement.Get(), 5, normalized.file_name.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(statement.Get(), 6, normalized.content_hash.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(normalized.device_serial));
+        sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(normalized.fit_time_created));
+        sqlite3_bind_int(statement.Get(), 3, normalized.fit_file_type);
+        sqlite3_bind_text(statement.Get(), 4, normalized.file_name.c_str(), -1, SQLITE_TRANSIENT);
 
-    const int rc = sqlite3_step(statement.Get());
-    if (rc == SQLITE_ROW) {
-        return true;
+        const int rc = sqlite3_step(statement.Get());
+        return rc == SQLITE_ROW;
+    } else {
+        SqliteStatement statement(
+            m_Db,
+            "select 1 from endurain_uploaded_files"
+            " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
+            " and identity_version = 2 and content_hash = ? and uploaded_at IS NOT NULL");
+
+        sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(normalized.device_serial));
+        sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(normalized.fit_time_created));
+        sqlite3_bind_int(statement.Get(), 3, normalized.fit_file_type);
+        sqlite3_bind_text(statement.Get(), 4, normalized.content_hash.c_str(), -1, SQLITE_TRANSIENT);
+
+        const int rc = sqlite3_step(statement.Get());
+        return rc == SQLITE_ROW;
     }
-    if (rc == SQLITE_DONE) {
-        return false;
-    }
-
-    throw std::runtime_error(sqlite3_errmsg(m_Db));
 }
 
 void EndurainUploadStateStore::MarkUploaded(const EndurainUploadRecord &record, std::time_t uploaded_at)
@@ -914,9 +922,13 @@ void EndurainUploadStateStore::MarkUploaded(const EndurainUploadRecord &record, 
 
 void EndurainUploadStateStore::NoteReplaySeen(const EndurainUploadRecord &record, std::time_t seen_at)
 {
-    const NormalizedUploadRecord normalized = NormalizeUploadRecord(record);
+    NormalizedUploadRecord normalized = NormalizeUploadRecord(record);
     if (seen_at == 0) {
         seen_at = CurrentUnixTime();
+    }
+
+    if (normalized.identity_version == 1) {
+        normalized.content_hash = "";
     }
 
     SqliteStatement statement(
@@ -950,18 +962,26 @@ bool EndurainUploadStateStore::ShouldDeleteUploadedFile(
     }
 
     const NormalizedUploadRecord normalized = NormalizeUploadRecord(record);
+    
     SqliteStatement statement(
         m_Db,
-        "select first_seen_at, uploaded_at from endurain_uploaded_files"
-        " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
-        " and identity_version = ? and file_name = ? and content_hash = ?");
+        normalized.identity_version == 1
+            ? "select first_seen_at, uploaded_at from endurain_uploaded_files"
+              " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
+              " and identity_version = 1 and file_name = ?"
+            : "select first_seen_at, uploaded_at from endurain_uploaded_files"
+              " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
+              " and identity_version = 2 and content_hash = ?");
 
     sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(normalized.device_serial));
     sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(normalized.fit_time_created));
     sqlite3_bind_int(statement.Get(), 3, normalized.fit_file_type);
-    sqlite3_bind_int(statement.Get(), 4, normalized.identity_version);
-    sqlite3_bind_text(statement.Get(), 5, normalized.file_name.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(statement.Get(), 6, normalized.content_hash.c_str(), -1, SQLITE_TRANSIENT);
+    
+    if (normalized.identity_version == 1) {
+        sqlite3_bind_text(statement.Get(), 4, normalized.file_name.c_str(), -1, SQLITE_TRANSIENT);
+    } else {
+        sqlite3_bind_text(statement.Get(), 4, normalized.content_hash.c_str(), -1, SQLITE_TRANSIENT);
+    }
 
     if (sqlite3_step(statement.Get()) != SQLITE_ROW) {
         return false;
@@ -994,6 +1014,31 @@ void EndurainUploadStateStore::PurgeMonitoringRecords()
         }
         throw std::runtime_error(message);
     }
+}
+
+unsigned EndurainUploadStateStore::DetermineIdentityVersion(const EndurainUploadRecord &record) const
+{
+    if (record.file_name.empty()) {
+        return 2;
+    }
+
+    const NormalizedUploadRecord normalized = NormalizeUploadRecord(record);
+    SqliteStatement statement(
+        m_Db,
+        "select 1 from endurain_uploaded_files"
+        " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
+        " and identity_version = 1 and file_name = ?");
+
+    sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(normalized.device_serial));
+    sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(normalized.fit_time_created));
+    sqlite3_bind_int(statement.Get(), 3, normalized.fit_file_type);
+    sqlite3_bind_text(statement.Get(), 4, normalized.file_name.c_str(), -1, SQLITE_TRANSIENT);
+
+    const int rc = sqlite3_step(statement.Get());
+    if (rc == SQLITE_ROW) {
+        return 1;
+    }
+    return 2;
 }
 
 bool EndurainUploadStateStore::HasHealthUpload(
