@@ -2,12 +2,17 @@
 #include "Storage.h"
 #include "Endurain.h"
 #include "FitFile.h"
+#include "HeadlessOperations.h"
 #include "UsbSyncWorkflow.h"
 
+#include <cerrno>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
+#include <iomanip>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -28,7 +33,7 @@ using namespace FitSync;
     note that /run is on a tmpfs on raspberrypi
 
  */
-const char *g_PidFile = "/run/fit-sync/fit-sync-usb.pid";
+std::string g_PidFile = "/run/fit-sync/fit-sync-usb.pid";
 
 bool g_DaemonMode = false;
 
@@ -80,6 +85,47 @@ void LogError(const std::string &message)
         syslog(LOG_ERR, "%s", message.c_str());
     else
         std::cerr << message << "\n";
+}
+
+std::time_t GetReplayRetentionSeconds()
+{
+    const char *days_value = std::getenv("FIT_SYNC_RETENTION_DAYS");
+    if (days_value == nullptr || days_value[0] == '\0') {
+        return 0;
+    }
+
+    char *end = nullptr;
+    const long days = std::strtol(days_value, &end, 10);
+    if (end == days_value || *end != '\0' || days <= 0) {
+        return 0;
+    }
+    return static_cast<std::time_t>(days) * 24 * 60 * 60;
+}
+
+std::string ComputeContentHash(const Buffer &fit_file)
+{
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (unsigned char byte : fit_file) {
+        hash ^= static_cast<std::uint64_t>(byte);
+        hash *= 1099511628211ULL;
+    }
+
+    std::ostringstream content_hash;
+    content_hash << "fnv1a:" << std::hex << std::setw(16) << std::setfill('0') << hash;
+    return content_hash.str();
+}
+
+EndurainUploadRecord BuildReplayRecord(const fit::FitFileId &fid, const std::string &file_name, const std::string &content_hash)
+{
+    EndurainUploadRecord record = {
+        static_cast<unsigned>(fid.SerialNumber.value),
+        fid.TimeCreated.value,
+        fid.Type.value,
+        file_name,
+        content_hash,
+        2,
+    };
+    return record;
 }
 
 struct EndurainRunState {
@@ -189,13 +235,13 @@ private:
     std::vector<FitSync::HealthSleepStage> m_SleepStages;
 };
 
-void TryUploadMonitorHealth(
+bool TryUploadMonitorHealth(
     const fit::FitFileId &fid,
     Buffer &data,
     EndurainRunState &state)
 {
     if (!state.workflow.enabled || state.workflow.access_token.empty())
-        return;
+        return false;
 
     MonitorHealthBuilder builder;
     try {
@@ -203,11 +249,13 @@ void TryUploadMonitorHealth(
     }
     catch (const std::exception &e) {
         LogError(std::string("Monitor FIT parse error (health upload skipped): ") + e.what());
-        return;
+        return false;
     }
 
     const unsigned serial = fid.SerialNumber.value;
     const std::string &token = state.workflow.access_token;
+
+    bool uploaded_or_already_present = false;
 
     if (builder.TotalSteps() > 0) {
         const std::string date = FitSync::FormatDateUtc(
@@ -224,6 +272,10 @@ void TryUploadMonitorHealth(
                 msg << "Uploaded " << builder.TotalSteps()
                     << " steps for " << date << " to Endurain";
                 LogInfo(msg.str());
+                uploaded_or_already_present = true;
+            }
+            else {
+                uploaded_or_already_present = true;
             }
         }
         catch (const std::exception &e) {
@@ -250,12 +302,18 @@ void TryUploadMonitorHealth(
                 state.client->PostHealthSleep(req, token);
                 state.store->MarkHealthUploaded(serial, "sleep", sleep_date);
                 LogInfo("Uploaded sleep data for " + sleep_date + " to Endurain");
+                uploaded_or_already_present = true;
+            }
+            else {
+                uploaded_or_already_present = true;
             }
         }
         catch (const std::exception &e) {
             LogError(std::string("Endurain health/sleep upload failed: ") + e.what());
         }
     }
+
+    return uploaded_or_already_present;
 }
 
 void InitializeEndurain()
@@ -265,6 +323,7 @@ void InitializeEndurain()
     run_state->auth_state_path = GetDefaultEndurainAuthStatePath();
 
     if (!config_result.file_present) {
+        LogInfo("Endurain integration disabled: ENDURAIN_URL not set");
         g_EndurainRunState = std::move(run_state);
         return;
     }
@@ -319,7 +378,6 @@ std::queue<std::string> g_DelayedDirs;
 // when true, all FIT files are copied, by default only Activity and Monitoring
 // FIT file types are copied.
 bool g_AllFiles = false;
-bool g_EnduranLogin = false;
 
 void ProcessFitFile(const std::string &path)
 {
@@ -329,9 +387,12 @@ void ProcessFitFile(const std::string &path)
         fit::FitFileId fid;
         GetFitFileId(fit_file, fid);
         auto file_type = static_cast<AntfsFileSubType>(fid.Type.value);
+        const std::string content_hash = ComputeContentHash(fit_file);
         EndurainUploadWorkflow *upload_workflow = nullptr;
         if (g_EndurainRunState) {
             upload_workflow = &g_EndurainRunState->workflow;
+            g_EndurainRunState->store->NoteReplaySeen(
+                BuildReplayRecord(fid, BaseName(path), content_hash));
         }
 
         if (ProcessParsedFitFile(path, fit_file, fid, g_AllFiles, upload_workflow)) {
@@ -347,7 +408,23 @@ void ProcessFitFile(const std::string &path)
                 std::cout << path << " went into " << target.str() << "\n";
 
             if (IsMonitoringFileType(file_type) && g_EndurainRunState) {
-                TryUploadMonitorHealth(fid, fit_file, *g_EndurainRunState);
+                if (TryUploadMonitorHealth(fid, fit_file, *g_EndurainRunState)) {
+                    const EndurainUploadRecord record = BuildReplayRecord(fid, BaseName(path), content_hash);
+                    g_EndurainRunState->store->MarkUploaded(record);
+                    const std::time_t retention_seconds = GetReplayRetentionSeconds();
+                    if (g_EndurainRunState->store->ShouldDeleteUploadedFile(record, std::time(nullptr), retention_seconds)) {
+                        RemoveFile(path);
+                        LogInfo("Deleted replayed file after retention interval: " + path);
+                    }
+                }
+            }
+            else if (file_type == FST_ACTIVITY && g_EndurainRunState) {
+                const EndurainUploadRecord record = BuildReplayRecord(fid, BaseName(path), content_hash);
+                const std::time_t retention_seconds = GetReplayRetentionSeconds();
+                if (g_EndurainRunState->store->ShouldDeleteUploadedFile(record, std::time(nullptr), retention_seconds)) {
+                    RemoveFile(path);
+                    LogInfo("Deleted replayed file after retention interval: " + path);
+                }
             }
         }
     }
@@ -488,63 +565,50 @@ int RunEndurainBootstrap()
 
 int main(int argc, char **argv)
 {
-    // Pre-parse --endurain-login before getopt
-    for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--endurain-login") == 0) {
-            g_EnduranLogin = true;
-            // Remove from argv so getopt doesn't see it
-            for (int j = i; j < argc - 1; ++j) {
-                argv[j] = argv[j + 1];
-            }
-            --argc;
-            --i;
-        }
+    std::vector<std::string> args;
+    for (int index = 0; index < argc; ++index) {
+        args.push_back(argv[index]);
     }
 
-    if (g_EnduranLogin) {
+    FitSyncCommandLineOptions options;
+    try {
+        options = ParseFitSyncCommandLine(args);
+    }
+    catch (const std::exception &e) {
+        std::cerr << e.what() << "\n";
+        return 1;
+    }
+
+    if (options.show_help) {
+        std::cout << BuildFitSyncHelpText(args.empty() ? "fit-sync-usb" : args.front());
+        return 0;
+    }
+
+    if (options.mode == FitSyncRunMode::Bootstrap) {
         return RunEndurainBootstrap();
     }
 
-    int opt = 0;
-    while ((opt = getopt(argc, argv, "p:dah")) != -1) {
-        switch (opt) {
-        case 'd':
-            g_DaemonMode = ! g_DaemonMode;
-            break;
-        case 'a':
-            g_AllFiles = true;
-            break;
-        case 'p':
-            g_PidFile = optarg;
-            break;
-        case 'h':
-            std::cerr << "Usage: " << argv[0] << " [-p PID_FILE] [-a] [-d] DIR [DIR...]\n";
-            return 1;
-            break;
-        default:
-            std::cerr << "Bad option: " << (char)opt << "\n";
-            return 1;
-            break;
-        }
-    }
+    g_DaemonMode = options.daemon_mode;
+    g_AllFiles = options.all_files;
+    g_PidFile = options.pid_file;
 
-    if (optind >= argc) {
+    if (options.mode == FitSyncRunMode::Sync && options.directories.empty()) {
         std::cerr << "Missing directory name\n";
         return 1;
     }
 
-    // All remaining arguments are directories to scan.
-    // daemon mode only uses the first directory as the working directory.
-    char *dir = argv[optind];
+    const std::string daemon_dir = options.mode == FitSyncRunMode::Replay
+        ? (options.directories.empty() ? GetBaseStoragePath() : options.directories.front())
+        : (options.directories.empty() ? std::string() : options.directories.front());
 
-    if (g_DaemonMode)
+    if (g_DaemonMode && !daemon_dir.empty())
     {
         try {
             // switch to the work dir, so it is not unmounted from beneath us.
-            int r = chdir(dir);
+            int r = chdir(daemon_dir.c_str());
             if (r != 0) {
                 std::ostringstream msg;
-                msg << "chdir( " << dir << ")";
+                msg << "chdir( " << daemon_dir << ")";
                 throw UnixException(msg.str(), errno);
             }
             r = daemon(1, 0);
@@ -552,7 +616,7 @@ int main(int argc, char **argv)
                 throw UnixException("daemon", errno);
             }
             openlog("fit-sync", 0, LOG_USER);
-            syslog(LOG_NOTICE, "started up, will process %s", dir);
+            syslog(LOG_NOTICE, "started up, will process %s", daemon_dir.c_str());
         }
         catch (const std::exception &e) {
             std::cerr << e.what() << std::endl;
@@ -560,13 +624,42 @@ int main(int argc, char **argv)
         }
     }
 
-    if (! AquirePidLock(g_PidFile)) return 1;
+    if (! AquirePidLock(g_PidFile.c_str())) return 1;
 
     InitializeEndurain();
 
+    if (options.mode == FitSyncRunMode::Refresh) {
+        if (!g_EndurainRunState || !g_EndurainRunState->client) {
+            std::cerr << "Endurain refresh disabled: ENDURAIN_URL not set or config invalid\n";
+            ReleasePidLock(g_PidFile.c_str());
+            return 1;
+        }
+
+        try {
+            const std::string token = RefreshAccessTokenFromAuthState(
+                *g_EndurainRunState->client,
+                g_EndurainRunState->auth_state_path);
+            if (token.empty()) {
+                throw std::runtime_error("refresh did not return an access token");
+            }
+            LogInfo("Endurain refresh completed successfully");
+            ReleasePidLock(g_PidFile.c_str());
+            return 0;
+        }
+        catch (const std::exception &e) {
+            std::cerr << "Endurain refresh failed: " << e.what() << "\n";
+            ReleasePidLock(g_PidFile.c_str());
+            return 1;
+        }
+    }
+
     try {
-        for (int i = optind; i < argc; ++i) {
-            std::string dir = argv[i];
+        std::vector<std::string> scan_roots = options.directories;
+        if (options.mode == FitSyncRunMode::Replay && scan_roots.empty()) {
+            scan_roots.push_back(GetBaseStoragePath());
+        }
+
+        for (const std::string &dir : scan_roots) {
             struct stat buf;
             if (stat(dir.c_str(), &buf) != 0 || !S_ISDIR(buf.st_mode)) {
                 std::ostringstream msg;
@@ -585,14 +678,17 @@ int main(int argc, char **argv)
     catch (const std::exception &e) {
         std::cerr << "Error: " << e.what() << "\n";
         syslog(LOG_ERR, "%s", e.what());
+        ReleasePidLock(g_PidFile.c_str());
         return 1;
     }
 
-    ReleasePidLock(g_PidFile);
+    ReleasePidLock(g_PidFile.c_str());
 
     if (g_DaemonMode)
     {
         syslog(LOG_NOTICE, "sync complete");
         closelog();
     }
+
+    return 0;
 }

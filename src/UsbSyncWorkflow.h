@@ -33,7 +33,7 @@ public:
     void SetCallbacks(EndurainUploadWorkflowCallbacks callbacks);
 
     void DisableUploadsForRun(const std::string &reason);
-    void UploadAfterCopy(const std::string &file_path, const fit::FitFileId &fid, const std::string &file_name);
+    void UploadAfterCopy(const std::string &file_path, const fit::FitFileId &fid, const std::string &file_name, const std::string &content_hash = "");
 
     bool enabled = false;
     bool auth_blocked = false;

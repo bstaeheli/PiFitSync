@@ -4,11 +4,14 @@ the current implemented architecture.
 
 # Deployment model
 
-Docker is the only supported deployment method.  The repository ships a
-multi-stage `Dockerfile` and Docker Compose definitions.  There are no
-host-side systemd services or install targets.  On desktop hosts, an optional
-host udev rule (`docker/99-garmin-no-gvfs.rules`) may still be installed to
-stop GVFS from claiming the watch before the container can mount it.
+Docker is the primary supported deployment method.  The repository ships a
+multi-stage `Dockerfile` and Docker Compose definitions for the long-running
+device-sync daemon.  The repository also ships reference systemd oneshot
+service/timer assets for replay and refresh operations in `src/` for operators
+who want host-managed scheduling around the same `fit-sync-usb` binary.  On
+desktop hosts, an optional host udev rule (`docker/99-garmin-no-gvfs.rules`)
+may still be installed to stop GVFS from claiming the watch before the
+container can mount it.
 
 The container runs as a long-lived daemon that polls for a connected Garmin
 USB/MTP device, mounts it internally with `jmtpfs`, runs `fit-sync-usb` to

@@ -33,6 +33,8 @@ struct EndurainUploadRecord
     std::uint32_t fit_time_created;
     int fit_file_type;
     std::string file_name;
+    std::string content_hash;
+    int identity_version = 1;
 };
 
 /** A single sleep stage segment for the health sleep POST request. */
@@ -128,7 +130,9 @@ public:
     ~EndurainUploadStateStore();
 
     bool HasUploaded(const EndurainUploadRecord &record) const;
-    void MarkUploaded(const EndurainUploadRecord &record);
+    void MarkUploaded(const EndurainUploadRecord &record, std::time_t uploaded_at = 0);
+    void NoteReplaySeen(const EndurainUploadRecord &record, std::time_t seen_at = 0);
+    bool ShouldDeleteUploadedFile(const EndurainUploadRecord &record, std::time_t now, std::time_t min_retention_seconds) const;
     void PurgeMonitoringRecords();
 
     bool HasHealthUpload(unsigned device_serial, const std::string &type, const std::string &date) const;

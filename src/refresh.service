@@ -1,0 +1,12 @@
+[Unit]
+Description=PiFitSync Endurain token refresh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/fit-sync
+ExecStart=/bin/bash -lc 'set -euo pipefail; exit_code=0; outcome=success; reason=refresh-complete; /usr/local/libexec/fit-sync/fit-sync-usb --refresh || { exit_code=$?; outcome=failure; reason=refresh-failed; }; if command -v apprise >/dev/null 2>&1; then info_urls=( ${APPRISE_INFO_URLS//,/ } ); error_urls=( ${APPRISE_ERROR_URLS//,/ } ); urls=( "${info_urls[@]}" ); if [[ "$outcome" == "failure" ]]; then urls+=( "${error_urls[@]}" ); fi; if [[ ${#urls[@]} -gt 0 ]]; then apprise -t "fit-sync refresh ${outcome}" -b "job_type=refresh outcome=${outcome} exit_code=${exit_code} reason=${reason}" "${urls[@]}" >/dev/null 2>&1 || true; fi; fi; exit ${exit_code}'
+
+[Install]
+WantedBy=multi-user.target

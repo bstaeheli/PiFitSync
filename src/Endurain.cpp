@@ -20,6 +20,7 @@
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -171,6 +172,53 @@ std::string ReadTextFile(const std::string &path)
     std::ostringstream content;
     content << input.rdbuf();
     return content.str();
+}
+
+bool TableExists(sqlite3 *db, const char *table_name)
+{
+    SqliteStatement statement(
+        db,
+        "select 1 from sqlite_master where type = 'table' and name = ?");
+    sqlite3_bind_text(statement.Get(), 1, table_name, -1, SQLITE_TRANSIENT);
+    return sqlite3_step(statement.Get()) == SQLITE_ROW;
+}
+
+std::time_t CurrentUnixTime()
+{
+    return std::time(nullptr);
+}
+
+struct NormalizedUploadRecord
+{
+    unsigned device_serial;
+    std::uint32_t fit_time_created;
+    int fit_file_type;
+    std::string file_name;
+    std::string content_hash;
+    int identity_version;
+};
+
+NormalizedUploadRecord NormalizeUploadRecord(const EndurainUploadRecord &record)
+{
+    NormalizedUploadRecord normalized = {
+        record.device_serial,
+        record.fit_time_created,
+        record.fit_file_type,
+        record.file_name,
+        record.content_hash,
+        record.identity_version,
+    };
+
+    if (normalized.identity_version >= 2 && !normalized.content_hash.empty()) {
+        normalized.file_name.clear();
+        normalized.identity_version = 2;
+    }
+    else {
+        normalized.content_hash.clear();
+        normalized.identity_version = 1;
+    }
+
+    return normalized;
 }
 
 std::string BuildApiUrl(const std::string &base_url, const std::string &path)
@@ -745,13 +793,19 @@ EndurainUploadStateStore::~EndurainUploadStateStore()
 void EndurainUploadStateStore::EnsureSchema()
 {
     const char *sql =
-        "create table if not exists endurain_uploaded_activities(" \
+        "create table if not exists fit_sync_meta(" \
+        "meta_key text primary key," \
+        "meta_value text not null);"
+        "create table if not exists endurain_uploaded_files(" \
         "device_serial integer not null," \
         "fit_time_created integer not null," \
         "fit_file_type integer not null," \
-        "file_name text not null," \
-        "uploaded_at integer not null default (strftime('%s', 'now'))," \
-        "primary key(device_serial, fit_time_created, fit_file_type, file_name));"
+        "identity_version integer not null default 1," \
+        "file_name text not null default ''," \
+        "content_hash text not null default ''," \
+        "first_seen_at integer," \
+        "uploaded_at integer," \
+        "primary key(device_serial, fit_time_created, fit_file_type, identity_version, file_name, content_hash));"
         "create table if not exists endurain_health_uploads(" \
         "device_serial integer not null," \
         "health_type text not null," \
@@ -768,18 +822,53 @@ void EndurainUploadStateStore::EnsureSchema()
         }
         throw std::runtime_error(message);
     }
+
+    if (TableExists(m_Db, "endurain_uploaded_activities")) {
+        const char *migrate_sql =
+            "insert or ignore into endurain_uploaded_files("
+            "device_serial, fit_time_created, fit_file_type, identity_version, file_name, content_hash, first_seen_at, uploaded_at)"
+            " select device_serial, fit_time_created, fit_file_type, 1, file_name, '', uploaded_at, uploaded_at"
+            " from endurain_uploaded_activities;";
+        char *migration_error = nullptr;
+        const int migrate_rc = sqlite3_exec(m_Db, migrate_sql, nullptr, nullptr, &migration_error);
+        if (migrate_rc != SQLITE_OK) {
+            const std::string message = migration_error != nullptr ? migration_error : sqlite3_errmsg(m_Db);
+            if (migration_error != nullptr) {
+                sqlite3_free(migration_error);
+            }
+            throw std::runtime_error(message);
+        }
+    }
+
+    const char *meta_sql =
+        "insert into fit_sync_meta(meta_key, meta_value) values('upload_state_schema_version', '2')"
+        " on conflict(meta_key) do update set meta_value = excluded.meta_value;";
+    char *meta_error = nullptr;
+    const int meta_rc = sqlite3_exec(m_Db, meta_sql, nullptr, nullptr, &meta_error);
+    if (meta_rc != SQLITE_OK) {
+        const std::string message = meta_error != nullptr ? meta_error : sqlite3_errmsg(m_Db);
+        if (meta_error != nullptr) {
+            sqlite3_free(meta_error);
+        }
+        throw std::runtime_error(message);
+    }
 }
 
 bool EndurainUploadStateStore::HasUploaded(const EndurainUploadRecord &record) const
 {
+    const NormalizedUploadRecord normalized = NormalizeUploadRecord(record);
     SqliteStatement statement(
         m_Db,
-        "select 1 from endurain_uploaded_activities where device_serial = ? and fit_time_created = ? and fit_file_type = ? and file_name = ?");
+        "select 1 from endurain_uploaded_files"
+        " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
+        " and identity_version = ? and file_name = ? and content_hash = ?");
 
-    sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(record.device_serial));
-    sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(record.fit_time_created));
-    sqlite3_bind_int(statement.Get(), 3, record.fit_file_type);
-    sqlite3_bind_text(statement.Get(), 4, record.file_name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(normalized.device_serial));
+    sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(normalized.fit_time_created));
+    sqlite3_bind_int(statement.Get(), 3, normalized.fit_file_type);
+    sqlite3_bind_int(statement.Get(), 4, normalized.identity_version);
+    sqlite3_bind_text(statement.Get(), 5, normalized.file_name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement.Get(), 6, normalized.content_hash.c_str(), -1, SQLITE_TRANSIENT);
 
     const int rc = sqlite3_step(statement.Get());
     if (rc == SQLITE_ROW) {
@@ -792,16 +881,30 @@ bool EndurainUploadStateStore::HasUploaded(const EndurainUploadRecord &record) c
     throw std::runtime_error(sqlite3_errmsg(m_Db));
 }
 
-void EndurainUploadStateStore::MarkUploaded(const EndurainUploadRecord &record)
+void EndurainUploadStateStore::MarkUploaded(const EndurainUploadRecord &record, std::time_t uploaded_at)
 {
+    const NormalizedUploadRecord normalized = NormalizeUploadRecord(record);
+    if (uploaded_at == 0) {
+        uploaded_at = CurrentUnixTime();
+    }
+
     SqliteStatement statement(
         m_Db,
-        "insert into endurain_uploaded_activities(device_serial, fit_time_created, fit_file_type, file_name) values(?, ?, ?, ?) on conflict(device_serial, fit_time_created, fit_file_type, file_name) do nothing");
+        "insert into endurain_uploaded_files(device_serial, fit_time_created, fit_file_type, identity_version, file_name, content_hash, first_seen_at, uploaded_at)"
+        " values(?, ?, ?, ?, ?, ?, ?, ?)"
+        " on conflict(device_serial, fit_time_created, fit_file_type, identity_version, file_name, content_hash)"
+        " do update set"
+        " first_seen_at = coalesce(endurain_uploaded_files.first_seen_at, excluded.first_seen_at),"
+        " uploaded_at = excluded.uploaded_at");
 
-    sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(record.device_serial));
-    sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(record.fit_time_created));
-    sqlite3_bind_int(statement.Get(), 3, record.fit_file_type);
-    sqlite3_bind_text(statement.Get(), 4, record.file_name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(normalized.device_serial));
+    sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(normalized.fit_time_created));
+    sqlite3_bind_int(statement.Get(), 3, normalized.fit_file_type);
+    sqlite3_bind_int(statement.Get(), 4, normalized.identity_version);
+    sqlite3_bind_text(statement.Get(), 5, normalized.file_name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement.Get(), 6, normalized.content_hash.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(statement.Get(), 7, static_cast<sqlite3_int64>(uploaded_at));
+    sqlite3_bind_int64(statement.Get(), 8, static_cast<sqlite3_int64>(uploaded_at));
 
     const int rc = sqlite3_step(statement.Get());
     if (rc != SQLITE_DONE) {
@@ -809,11 +912,78 @@ void EndurainUploadStateStore::MarkUploaded(const EndurainUploadRecord &record)
     }
 }
 
+void EndurainUploadStateStore::NoteReplaySeen(const EndurainUploadRecord &record, std::time_t seen_at)
+{
+    const NormalizedUploadRecord normalized = NormalizeUploadRecord(record);
+    if (seen_at == 0) {
+        seen_at = CurrentUnixTime();
+    }
+
+    SqliteStatement statement(
+        m_Db,
+        "insert into endurain_uploaded_files(device_serial, fit_time_created, fit_file_type, identity_version, file_name, content_hash, first_seen_at, uploaded_at)"
+        " values(?, ?, ?, ?, ?, ?, ?, null)"
+        " on conflict(device_serial, fit_time_created, fit_file_type, identity_version, file_name, content_hash)"
+        " do update set first_seen_at = coalesce(endurain_uploaded_files.first_seen_at, excluded.first_seen_at)");
+
+    sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(normalized.device_serial));
+    sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(normalized.fit_time_created));
+    sqlite3_bind_int(statement.Get(), 3, normalized.fit_file_type);
+    sqlite3_bind_int(statement.Get(), 4, normalized.identity_version);
+    sqlite3_bind_text(statement.Get(), 5, normalized.file_name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement.Get(), 6, normalized.content_hash.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(statement.Get(), 7, static_cast<sqlite3_int64>(seen_at));
+
+    const int rc = sqlite3_step(statement.Get());
+    if (rc != SQLITE_DONE) {
+        throw std::runtime_error(sqlite3_errmsg(m_Db));
+    }
+}
+
+bool EndurainUploadStateStore::ShouldDeleteUploadedFile(
+    const EndurainUploadRecord &record,
+    std::time_t now,
+    std::time_t min_retention_seconds) const
+{
+    if (min_retention_seconds <= 0) {
+        return false;
+    }
+
+    const NormalizedUploadRecord normalized = NormalizeUploadRecord(record);
+    SqliteStatement statement(
+        m_Db,
+        "select first_seen_at, uploaded_at from endurain_uploaded_files"
+        " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
+        " and identity_version = ? and file_name = ? and content_hash = ?");
+
+    sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(normalized.device_serial));
+    sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(normalized.fit_time_created));
+    sqlite3_bind_int(statement.Get(), 3, normalized.fit_file_type);
+    sqlite3_bind_int(statement.Get(), 4, normalized.identity_version);
+    sqlite3_bind_text(statement.Get(), 5, normalized.file_name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(statement.Get(), 6, normalized.content_hash.c_str(), -1, SQLITE_TRANSIENT);
+
+    if (sqlite3_step(statement.Get()) != SQLITE_ROW) {
+        return false;
+    }
+
+    if (sqlite3_column_type(statement.Get(), 1) == SQLITE_NULL) {
+        return false;
+    }
+
+    const std::time_t first_seen = sqlite3_column_type(statement.Get(), 0) == SQLITE_NULL
+        ? 0
+        : static_cast<std::time_t>(sqlite3_column_int64(statement.Get(), 0));
+    const std::time_t uploaded_at = static_cast<std::time_t>(sqlite3_column_int64(statement.Get(), 1));
+    const std::time_t retention_anchor = first_seen > uploaded_at ? first_seen : uploaded_at;
+    return now >= retention_anchor + min_retention_seconds;
+}
+
 void EndurainUploadStateStore::PurgeMonitoringRecords()
 {
     const char *sql =
-        "delete from endurain_uploaded_activities"
-        " where fit_file_type in (15, 28, 32)";
+        "delete from endurain_uploaded_files"
+        " where fit_file_type in (15, 28, 32) and identity_version = 1";
 
     char *error = nullptr;
     const int rc = sqlite3_exec(m_Db, sql, nullptr, nullptr, &error);
@@ -893,16 +1063,45 @@ std::string FormatDateUtc(std::time_t t)
 
 std::string RefreshAccessTokenFromAuthState(const EndurainClient &client, const std::string &auth_state_path)
 {
+    EnsureParentDirectory(auth_state_path);
+    const std::string lock_path = auth_state_path + ".lock";
+    const int lock_fd = ::open(lock_path.c_str(), O_RDWR | O_CREAT, 0600);
+    if (lock_fd < 0) {
+        ThrowErrno("open(" + lock_path + ")");
+    }
+
+    struct flock lock;
+    std::memset(&lock, 0, sizeof(lock));
+    lock.l_type = F_WRLCK;
+    lock.l_whence = SEEK_SET;
+    if (::fcntl(lock_fd, F_SETLKW, &lock) != 0) {
+        const int saved_errno = errno;
+        ::close(lock_fd);
+        throw std::runtime_error(std::string("fcntl(") + lock_path + "): " + std::strerror(saved_errno));
+    }
+
+    auto release_lock = [&]() {
+        struct flock unlock;
+        std::memset(&unlock, 0, sizeof(unlock));
+        unlock.l_type = F_UNLCK;
+        unlock.l_whence = SEEK_SET;
+        (void)::fcntl(lock_fd, F_SETLK, &unlock);
+        ::close(lock_fd);
+    };
+
     const EndurainAuthState saved = LoadAuthState(auth_state_path);
     if (saved.refresh_token.empty()) {
+        release_lock();
         throw std::runtime_error("No refresh token in auth state");
     }
 
     const EndurainAuthResult refreshed = client.RefreshToken(saved.refresh_token);
     if (refreshed.access_token.empty()) {
+        release_lock();
         throw std::runtime_error("refresh response did not include an access token");
     }
     if (refreshed.refresh_token.empty()) {
+        release_lock();
         throw std::runtime_error("refresh response did not include a refresh token");
     }
 
@@ -910,7 +1109,14 @@ std::string RefreshAccessTokenFromAuthState(const EndurainClient &client, const 
     new_state.refresh_token = refreshed.refresh_token;
     new_state.session_id = refreshed.session_id;
     new_state.updated_at = FormatIso8601Now();
-    SaveAuthState(auth_state_path, new_state);
+    try {
+        SaveAuthState(auth_state_path, new_state);
+    }
+    catch (...) {
+        release_lock();
+        throw;
+    }
+    release_lock();
     return refreshed.access_token;
 }
 

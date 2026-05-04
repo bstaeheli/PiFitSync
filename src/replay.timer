@@ -1,0 +1,10 @@
+[Unit]
+Description=Run PiFitSync backlog replay periodically
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=replay.service
+
+[Install]
+WantedBy=timers.target

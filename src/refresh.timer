@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh PiFitSync Endurain tokens daily
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=refresh.service
+
+[Install]
+WantedBy=timers.target

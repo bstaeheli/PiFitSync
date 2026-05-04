@@ -1,9 +1,14 @@
 #include "UsbSyncWorkflow.h"
 
+#include <cstring>
+#include <fcntl.h>
+#include <iomanip>
+#include <sstream>
 #include <sstream>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <utime.h>
+#include <unistd.h>
 
 namespace FitSync {
 
@@ -42,10 +47,46 @@ void EndurainUploadWorkflow::DisableUploadsForRun(const std::string &reason)
 void EndurainUploadWorkflow::UploadAfterCopy(
     const std::string &file_path,
     const fit::FitFileId &fid,
-    const std::string &file_name)
+    const std::string &file_name,
+    const std::string &content_hash)
 {
     if (!enabled) {
         return;
+    }
+
+    int lock_fd = -1;
+    auto release_lock = [&]() {
+        if (lock_fd < 0) {
+            return;
+        }
+        struct flock unlock;
+        std::memset(&unlock, 0, sizeof(unlock));
+        unlock.l_type = F_UNLCK;
+        unlock.l_whence = SEEK_SET;
+        (void)::fcntl(lock_fd, F_SETLK, &unlock);
+        ::close(lock_fd);
+        lock_fd = -1;
+    };
+
+    if (!content_hash.empty()) {
+        const std::string upload_lock_path = GetUserDataDir() + "/endurain-upload.lock";
+        MakeDirectoryPath(GetUserDataDir());
+        lock_fd = ::open(upload_lock_path.c_str(), O_RDWR | O_CREAT, 0600);
+        if (lock_fd < 0) {
+            DisableUploadsForRun(std::string("Endurain uploads disabled for this run: failed to open upload lock: ") + std::strerror(errno));
+            return;
+        }
+
+        struct flock lock;
+        std::memset(&lock, 0, sizeof(lock));
+        lock.l_type = F_WRLCK;
+        lock.l_whence = SEEK_SET;
+        if (::fcntl(lock_fd, F_SETLKW, &lock) != 0) {
+            const std::string error = std::strerror(errno);
+            release_lock();
+            DisableUploadsForRun(std::string("Endurain uploads disabled for this run: failed to acquire upload lock: ") + error);
+            return;
+        }
     }
 
     const EndurainUploadRecord record = {
@@ -53,14 +94,18 @@ void EndurainUploadWorkflow::UploadAfterCopy(
         fid.TimeCreated.value,
         fid.Type.value,
         file_name,
+        content_hash,
+        2,
     };
 
     try {
         if (m_Callbacks.has_uploaded && m_Callbacks.has_uploaded(record)) {
+            release_lock();
             return;
         }
     }
     catch (const std::exception &e) {
+        release_lock();
         DisableUploadsForRun(std::string("Endurain uploads disabled for this run: state DB read failed: ") + e.what());
         return;
     }
@@ -76,11 +121,13 @@ void EndurainUploadWorkflow::UploadAfterCopy(
             if (m_Callbacks.log_error) {
                 m_Callbacks.log_error(std::string("Endurain authentication failed: ") + e.what());
             }
+            release_lock();
             return;
         }
     }
 
     if (auth_blocked || access_token.empty()) {
+        release_lock();
         return;
     }
 
@@ -100,11 +147,13 @@ void EndurainUploadWorkflow::UploadAfterCopy(
                 access_token = m_Callbacks.refresh();
             }
             else {
+                release_lock();
                 DisableUploadsForRun("Endurain auth expired and no refresh callback configured");
                 return;
             }
         }
         catch (const std::exception &re) {
+            release_lock();
             DisableUploadsForRun(std::string("Endurain token refresh failed after 401: ") + re.what());
             return;
         }
@@ -115,6 +164,7 @@ void EndurainUploadWorkflow::UploadAfterCopy(
             }
         }
         catch (const std::exception &e2) {
+            release_lock();
             DisableUploadsForRun(std::string("Endurain upload failed after refresh retry: ") + e2.what());
             return;
         }
@@ -123,6 +173,7 @@ void EndurainUploadWorkflow::UploadAfterCopy(
         if (m_Callbacks.log_error) {
             m_Callbacks.log_error(std::string("Endurain ") + type_name + " upload failed for " + file_name + ": " + e.what());
         }
+        release_lock();
         return;
     }
 
@@ -132,6 +183,7 @@ void EndurainUploadWorkflow::UploadAfterCopy(
         }
     }
     catch (const std::exception &e) {
+        release_lock();
         DisableUploadsForRun(std::string("Endurain uploads disabled for this run: state DB write failed: ") + e.what());
         return;
     }
@@ -139,6 +191,8 @@ void EndurainUploadWorkflow::UploadAfterCopy(
     if (m_Callbacks.log_info) {
         m_Callbacks.log_info(std::string("Uploaded ") + type_name + " FIT file to Endurain: " + file_name);
     }
+
+    release_lock();
 }
 
 bool ShouldCopyFitFile(AntfsFileSubType file_type, bool all_files)
@@ -167,7 +221,14 @@ bool ProcessParsedFitFile(
     utime(target_path.c_str(), &tb);
 
     if (upload_workflow != nullptr && IsEndurainUploadEligible(file_type)) {
-        upload_workflow->UploadAfterCopy(target_path, fid, BaseName(target_path));
+        std::uint64_t hash = 1469598103934665603ULL;
+        for (unsigned char byte : fit_file) {
+            hash ^= static_cast<std::uint64_t>(byte);
+            hash *= 1099511628211ULL;
+        }
+        std::ostringstream content_hash;
+        content_hash << "fnv1a:" << std::hex << std::setw(16) << std::setfill('0') << hash;
+        upload_workflow->UploadAfterCopy(target_path, fid, BaseName(target_path), content_hash.str());
     }
 
     return true;

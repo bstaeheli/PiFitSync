@@ -57,12 +57,14 @@ notify() {
     local tag="$1"; local title="$2"; local body="$3"
     local -a urls=()
     if [ -n "${APPRISE_INFO_URLS:-}" ]; then
-        IFS=',' read -ra _info_urls <<< "${APPRISE_INFO_URLS}"
-        urls+=("${_info_urls[@]}")
+        while IFS= read -r url; do
+            [ -n "${url}" ] && urls+=("${url}")
+        done < <(printf '%s' "${APPRISE_INFO_URLS}" | tr ', ' '\n\n')
     fi
     if [ "$tag" = "error" ] && [ -n "${APPRISE_ERROR_URLS:-}" ]; then
-        IFS=',' read -ra _err_urls <<< "${APPRISE_ERROR_URLS}"
-        urls+=("${_err_urls[@]}")
+        while IFS= read -r url; do
+            [ -n "${url}" ] && urls+=("${url}")
+        done < <(printf '%s' "${APPRISE_ERROR_URLS}" | tr ', ' '\n\n')
     fi
     [ ${#urls[@]} -eq 0 ] && return 0
     apprise -t "${title}" -b "${body}" "${urls[@]}" 2>&1 \
@@ -158,7 +160,8 @@ while true; do
 
     # Invoke fit-sync-usb with SCAN_DIRS
     echo "fit-sync: starting sync: ${SCAN_DIRS[*]}"
-    notify info "fit-sync: sync started" "Device: ${DEVICE}"
+    notify info "fit-sync device-sync starting" "job_type=device-sync outcome=started reason=sync-started device=${DEVICE}"
+    SYNC_EXIT=0
     gosu "${FIT_SYNC_UID}:${FIT_SYNC_GID}" \
         /usr/local/libexec/fit-sync/fit-sync-usb \
         -p /run/fit-sync/fit-sync-"${DEVICE}".pid \
@@ -169,12 +172,12 @@ while true; do
         touch /run/fit-sync/last-sync-ok
         STATUS="success"
         echo "fit-sync: sync completed successfully"
-        notify info "fit-sync: sync finished" "Device: ${DEVICE} | $(date -Iseconds)"
+        notify info "fit-sync device-sync success" "job_type=device-sync outcome=success exit_code=0 reason=sync-complete device=${DEVICE}"
     else
         touch /run/fit-sync/last-sync-fail
-        STATUS="failed (exit ${SYNC_EXIT})"
-        echo "fit-sync: sync ${STATUS}" >&2
-        notify error "fit-sync: sync failed" "Device: ${DEVICE} | exit ${SYNC_EXIT}"
+        STATUS="failure"
+        echo "fit-sync: sync failed (exit ${SYNC_EXIT})" >&2
+        notify error "fit-sync device-sync failure" "job_type=device-sync outcome=failure exit_code=${SYNC_EXIT} reason=sync-failed device=${DEVICE}"
     fi
 
     # ── Unmount ─────────────────────────────────────────────────────────────

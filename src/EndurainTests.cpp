@@ -1,5 +1,6 @@
 #include "Endurain.h"
 #include "FitFile.h"
+#include "HeadlessOperations.h"
 #include "Storage.h"
 #include "UsbSyncWorkflow.h"
 
@@ -11,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <sqlite3.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -813,6 +815,55 @@ void TestLoadDefaultEndurainConfigDisabledWhenNoEnvVars()
     Assert(!result.enabled, "no env vars → disabled");
 }
 
+void TestParseFitSyncCommandLineSupportsLongOptionsAndModes()
+{
+    const FitSyncCommandLineOptions replay_options = ParseFitSyncCommandLine({
+        "fit-sync-usb",
+        "--pid-file",
+        "/tmp/fit-sync.pid",
+        "--all-files",
+        "--replay",
+        "/archive"
+    });
+
+    Assert(replay_options.mode == FitSyncRunMode::Replay, "--replay should select replay mode");
+    Assert(replay_options.pid_file == "/tmp/fit-sync.pid", "--pid-file should set pid file");
+    Assert(replay_options.all_files, "--all-files should be parsed");
+    Assert(replay_options.directories.size() == 1, "replay mode should keep explicit archive roots");
+    Assert(replay_options.directories[0] == "/archive", "replay directory mismatch");
+
+    const FitSyncCommandLineOptions refresh_options = ParseFitSyncCommandLine({
+        "fit-sync-usb",
+        "--refresh"
+    });
+
+    Assert(refresh_options.mode == FitSyncRunMode::Refresh, "--refresh should select refresh-only mode");
+    Assert(refresh_options.directories.empty(), "refresh mode should not require directories");
+}
+
+void TestParseFitSyncCommandLineHelpTakesPrecedence()
+{
+    const FitSyncCommandLineOptions options = ParseFitSyncCommandLine({
+        "fit-sync-usb",
+        "--help",
+        "--refresh",
+        "--daemon",
+        "/not-used"
+    });
+
+    Assert(options.show_help, "--help should always request help output");
+}
+
+void TestBuildFitSyncHelpTextDocumentsUnifiedModes()
+{
+    const std::string help = BuildFitSyncHelpText("fit-sync-usb");
+
+    Assert(help.find("--replay") != std::string::npos, "help must document replay mode");
+    Assert(help.find("--refresh") != std::string::npos, "help must document refresh mode");
+    Assert(help.find("--endurain-login") != std::string::npos, "help must document bootstrap mode");
+    Assert(help.find("--help") != std::string::npos, "help must document --help");
+}
+
 void TestDefaultSystemPathContractIgnoresHomeDirectory()
 {
     ScopedTempDir temp_dir;
@@ -844,6 +895,69 @@ void TestUploadStateStoreDeduplicatesRecords()
     Assert(!store.HasUploaded(record), "record should not exist before insert");
     store.MarkUploaded(record);
     Assert(store.HasUploaded(record), "record should exist after insert");
+}
+
+void TestUploadStateStoreReplayIdentitySurvivesRename()
+{
+    EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
+
+    EndurainUploadRecord original = {123456u, 1700000000u, 4, "2026-01-01.fit"};
+    original.identity_version = 2;
+    original.content_hash = "fnv1a:test-hash";
+
+    EndurainUploadRecord renamed = original;
+    renamed.file_name = "renamed.fit";
+
+    store.MarkUploaded(original);
+    Assert(store.HasUploaded(renamed), "versioned replay identity should survive file renames");
+}
+
+void TestUploadStateStoreRetentionRequiresConfirmedUploadAndMinAge()
+{
+    EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
+
+    EndurainUploadRecord record = {123456u, 1700000000u, 4, "retention.fit"};
+    record.identity_version = 2;
+    record.content_hash = "fnv1a:retention-hash";
+
+    store.NoteReplaySeen(record, 1000);
+    Assert(!store.ShouldDeleteUploadedFile(record, 1000 + 86400, 0),
+        "retention must stay disabled when min-age is zero");
+    Assert(!store.ShouldDeleteUploadedFile(record, 1000 + 86400, 3600),
+        "file must not delete before confirmed upload");
+
+    store.MarkUploaded(record, 1200);
+    Assert(!store.ShouldDeleteUploadedFile(record, 1200 + 3599, 3600),
+        "file must not delete before configured min-age elapses");
+    Assert(store.ShouldDeleteUploadedFile(record, 1200 + 3600, 3600),
+        "file should delete after upload confirmation and persisted min-age");
+}
+
+void TestUploadStateStoreMigratesLegacySchemaWithoutDataLoss()
+{
+    ScopedTempDir temp_dir;
+    const std::string db_path = temp_dir.Path() + "/legacy-upload-state.db";
+
+    sqlite3 *db = nullptr;
+    Assert(sqlite3_open(db_path.c_str(), &db) == SQLITE_OK, "legacy sqlite db should open");
+    const char *legacy_sql =
+        "create table endurain_uploaded_activities("
+        "device_serial integer not null,"
+        "fit_time_created integer not null,"
+        "fit_file_type integer not null,"
+        "file_name text not null,"
+        "uploaded_at integer not null default (strftime('%s', 'now')),"
+        "primary key(device_serial, fit_time_created, fit_file_type, file_name));"
+        "insert into endurain_uploaded_activities(device_serial, fit_time_created, fit_file_type, file_name, uploaded_at)"
+        " values(123456, 1700000000, 4, 'legacy.fit', 1111);";
+    char *error = nullptr;
+    Assert(sqlite3_exec(db, legacy_sql, nullptr, nullptr, &error) == SQLITE_OK,
+        error != nullptr ? error : "legacy schema should be created");
+    sqlite3_close(db);
+
+    EndurainUploadStateStore store = EndurainUploadStateStore::Open(db_path);
+    const EndurainUploadRecord legacy_record = {123456u, 1700000000u, 4, "legacy.fit"};
+    Assert(store.HasUploaded(legacy_record), "legacy upload records should survive schema migration");
 }
 
 void TestParseEndurainAccessToken()
@@ -2037,7 +2151,13 @@ int main()
     TestLoadEndurainConfigFromEnvInvalidBoolReportsError();
     TestLoadDefaultEndurainConfigUsesEnvVars();
     TestLoadDefaultEndurainConfigDisabledWhenNoEnvVars();
+    TestParseFitSyncCommandLineSupportsLongOptionsAndModes();
+    TestParseFitSyncCommandLineHelpTakesPrecedence();
+    TestBuildFitSyncHelpTextDocumentsUnifiedModes();
     TestUploadStateStoreDeduplicatesRecords();
+    TestUploadStateStoreReplayIdentitySurvivesRename();
+    TestUploadStateStoreRetentionRequiresConfirmedUploadAndMinAge();
+    TestUploadStateStoreMigratesLegacySchemaWithoutDataLoss();
     TestParseEndurainAccessToken();
     TestIsMonitoringFileType();
     TestIsEndurainUploadEligible();

@@ -81,13 +81,14 @@ docker build -t fit-sync:latest .
 | `FIT_SYNC_DEVICE` | `fenix7pro` | Device label used for mountpoint `/media/<device>` |
 | `FIT_SYNC_UID` | `1000` | UID the sync binary runs as; must own host bind-mounted paths |
 | `FIT_SYNC_GID` | `1000` | GID the sync binary runs as |
+| `FIT_SYNC_RETENTION_DAYS` | *(empty)* | Optional replay retention window in days; when set, replayed local files are deleted only after confirmed Endurain upload and the configured delay |
 | `ENDURAIN_URL` | *(empty)* | Endurain server URL (e.g. `https://endurain.example`); leave empty to disable |
 | `ENDURAIN_USERNAME` | *(empty)* | Endurain login username; required when `ENDURAIN_URL` is set |
 | `ENDURAIN_PASSWORD` | *(empty)* | Endurain login password; required when `ENDURAIN_URL` is set |
 | `ENDURAIN_ENABLED` | `true` | Set to `false` to disable Endurain upload without removing credentials |
 | `ENDURAIN_VERIFY_TLS` | `true` | Set to `false` to skip TLS certificate verification |
-| `APPRISE_INFO_URLS` | *(empty)* | Comma-separated [Apprise URLs](https://github.com/caronc/apprise) for info events (sync started/finished) |
-| `APPRISE_ERROR_URLS` | *(empty)* | Comma-separated Apprise URLs for error events (sync failed, mount failed); error events also fan out to `APPRISE_INFO_URLS` |
+| `APPRISE_INFO_URLS` | *(empty)* | Comma- or space-separated [Apprise URLs](https://github.com/caronc/apprise) for info events |
+| `APPRISE_ERROR_URLS` | *(empty)* | Comma- or space-separated Apprise URLs for failure events; failure events also fan out to `APPRISE_INFO_URLS` |
 
 ## Non-root operation
 
@@ -142,7 +143,8 @@ notifications, supporting dozens of services (ntfy, Matrix, email, Slack,
 Telegram, etc.).
 
 Set `APPRISE_INFO_URLS` and/or `APPRISE_ERROR_URLS` in your compose
-`environment:` block.  Each variable accepts a comma-separated list of
+`environment:` block.  Each variable accepts a comma-separated or
+space-separated list of
 Apprise URLs.
 
 **Event routing:**
@@ -153,6 +155,10 @@ Apprise URLs.
 | Sync finished | info | `APPRISE_INFO_URLS` |
 | Sync failed | error | `APPRISE_INFO_URLS` + `APPRISE_ERROR_URLS` |
 | MTP mount failed | error | `APPRISE_INFO_URLS` + `APPRISE_ERROR_URLS` |
+| Replay finished | info | `APPRISE_INFO_URLS` |
+| Replay failed | error | `APPRISE_INFO_URLS` + `APPRISE_ERROR_URLS` |
+| Refresh finished | info | `APPRISE_INFO_URLS` |
+| Refresh failed | error | `APPRISE_INFO_URLS` + `APPRISE_ERROR_URLS` |
 
 Error events fan out to both URL lists so operators who only configure
 `APPRISE_INFO_URLS` still receive error notifications.
@@ -199,11 +205,73 @@ table to avoid re-sending data across runs.
 
 Refresh-token state is stored in `/var/lib/fit-sync/endurain-auth-state.json`.
 
+Archived Activity and Monitoring FIT files can be replayed without a device by
+running:
+
+    /usr/local/libexec/fit-sync/fit-sync-usb --replay
+
+By default replay scans the whole archive under `/var/lib/fit-sync/FitSync`.
+You can limit it to specific archive roots by passing one or more directories
+after `--replay`.
+
+Refresh-only mode uses the persisted refresh token and never falls back to
+username/password authentication:
+
+    /usr/local/libexec/fit-sync/fit-sync-usb --refresh
+
+If `FIT_SYNC_RETENTION_DAYS` is set, replay mode deletes local files only
+after a confirmed Endurain upload and after the configured number of days has
+elapsed. Leaving the variable unset keeps retention disabled.
+
 **After upgrading**, re-run the bootstrap inside the container to obtain a
 token with the `health:write` scope (required for health data upload):
 
     docker compose -f docker/docker-compose.yml exec fit-sync \
       /usr/local/libexec/fit-sync/fit-sync-usb --endurain-login
+
+## CLI help and headless modes
+
+The binary now exposes a unified runtime help page:
+
+    /usr/local/libexec/fit-sync/fit-sync-usb --help
+
+Supported modes are:
+
+- Default sync mode for mounted GARMIN directories
+- `--endurain-login` for interactive bootstrap
+- `--replay` for replaying archived FIT files to Endurain
+- `--refresh` for proactive token refresh using the persisted refresh token only
+
+`-h` and `--help` always print help and exit with status `0`, even if other
+flags are present.
+
+## Reference systemd units
+
+The repository ships reference oneshot units for headless replay and proactive
+refresh in [src/replay.service.in](src/replay.service.in),
+[src/replay.timer](src/replay.timer), [src/refresh.service.in](src/refresh.service.in),
+and [src/refresh.timer](src/refresh.timer).
+
+Generate and install them with:
+
+    make -C src install-systemd
+
+The timers are not enabled automatically. Enable them explicitly after review:
+
+    sudo systemctl enable --now replay.timer
+    sudo systemctl enable --now refresh.timer
+
+`refresh.timer` runs daily with `Persistent=true`, which keeps a headless
+deployment safely inside Endurain's roughly seven-day refresh-token lifetime.
+
+## Secret handling
+
+Do not hardcode `ENDURAIN_*` or `APPRISE_*` credentials directly in a shared
+compose file. Prefer one of these patterns:
+
+- Docker secrets for production deployments
+- A local `.env` file kept out of version control
+- A host-local `/etc/default/fit-sync` file for the reference systemd units
 
 ## Persistent data
 
