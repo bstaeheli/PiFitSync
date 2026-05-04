@@ -1,7 +1,6 @@
 #pragma once
 
-#include <libusb.h>
-
+#include <exception>
 #include <vector>
 #include <iosfwd>
 #include <string>
@@ -16,8 +15,9 @@ namespace FitSync {
 
 // .................................................... LibusbException ....
 
-/** Convenience class to throw exception with USB error codes and get proper
- * error names for them. */
+/** Convenience class to throw exception with a stored USB error code.
+ * The ANT implementation still uses this type, but the active Docker-only
+ * build no longer depends on libusb error-name helpers. */
 class LibusbException : public std::exception
 {
 public:
@@ -30,8 +30,7 @@ public:
   {
     if (!m_MessageDone) {
       std::ostringstream msg;
-      msg << m_Who << ": (" << m_ErrorCode << ") "
-          << libusb_error_name(m_ErrorCode);
+      msg << m_Who << ": (" << m_ErrorCode << ")";
       m_Message = msg.str();
       m_MessageDone = true;
     }

@@ -411,7 +411,7 @@ int RunEndurainBootstrap()
     }
 
     if (!config_result.file_present) {
-        std::cerr << "Endurain config not found at " << GetDefaultEndurainConfigPath() << "\n";
+        std::cerr << "Endurain config not found: ENDURAIN_URL environment variable not set\n";
         return 1;
     }
     if (!config_result.error_message.empty()) {

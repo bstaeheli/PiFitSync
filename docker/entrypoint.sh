@@ -5,7 +5,7 @@
 #   1. Polls sysfs for the Garmin USB device (091e:5117)
 #   2. Mounts the device internally via jmtpfs
 #   3. Drops privileges to FIT_SYNC_UID:FIT_SYNC_GID via gosu to run fit-sync-usb
-#   4. Records sync result, optionally sends an ntfy notification
+#   4. Records sync result, optionally sends Apprise notifications
 #   5. Unmounts cleanly and waits for device removal before the next cycle
 #
 # The host binds /dev/bus/usb into the container — no host-side MTP tools needed.
@@ -49,6 +49,25 @@ cleanup() {
     exit 0
 }
 trap cleanup SIGTERM EXIT
+
+# ── Apprise notification helper (Plan 017) ──────────────────────────────────
+# Collects URLs from APPRISE_INFO_URLS and APPRISE_ERROR_URLS based on tag,
+# then invokes the apprise CLI.  Errors are logged to stderr, never suppressed.
+notify() {
+    local tag="$1"; local title="$2"; local body="$3"
+    local -a urls=()
+    if [ -n "${APPRISE_INFO_URLS:-}" ]; then
+        IFS=',' read -ra _info_urls <<< "${APPRISE_INFO_URLS}"
+        urls+=("${_info_urls[@]}")
+    fi
+    if [ "$tag" = "error" ] && [ -n "${APPRISE_ERROR_URLS:-}" ]; then
+        IFS=',' read -ra _err_urls <<< "${APPRISE_ERROR_URLS}"
+        urls+=("${_err_urls[@]}")
+    fi
+    [ ${#urls[@]} -eq 0 ] && return 0
+    apprise -t "${title}" -b "${body}" "${urls[@]}" 2>&1 \
+        | while IFS= read -r line; do echo "fit-sync: apprise: ${line}" >&2; done || true
+}
 
 # ── Main loop (error-tolerant — CON-005) ────────────────────────────────────
 # The loop body must NOT exit on recoverable errors. All fallible operations
@@ -95,6 +114,7 @@ while true; do
 
     if [ "${MTP_OK}" != "true" ]; then
         echo "fit-sync: MTP mount failed after 10 attempts" >&2
+        notify error "fit-sync: mount failed" "Device: ${DEVICE} | after 10 attempts"
         sleep 5
         continue
     fi
@@ -136,6 +156,7 @@ while true; do
         continue
     fi
     echo "fit-sync: starting sync: ${SCAN_DIRS[*]}"
+    notify info "fit-sync: sync started" "Device: ${DEVICE}"
     gosu "${FIT_SYNC_UID}:${FIT_SYNC_GID}" \
         /usr/local/libexec/fit-sync/fit-sync-usb \
         -p /run/fit-sync/fit-sync-"${DEVICE}".pid \
@@ -146,18 +167,12 @@ while true; do
         touch /run/fit-sync/last-sync-ok
         STATUS="success"
         echo "fit-sync: sync completed successfully"
+        notify info "fit-sync: sync finished" "Device: ${DEVICE} | $(date -Iseconds)"
     else
         touch /run/fit-sync/last-sync-fail
         STATUS="failed (exit ${SYNC_EXIT})"
         echo "fit-sync: sync ${STATUS}" >&2
-    fi
-
-    # ── ntfy notification (TASK-006 / REQ-007) ──────────────────────────────
-    if [ -n "${NTFY_URL:-}" ]; then
-        curl --silent --max-time 5 --retry 1 \
-            -H "Title: fit-sync ${STATUS}" \
-            -d "Device: ${DEVICE} | $(date -Iseconds)" \
-            "${NTFY_URL}" || true
+        notify error "fit-sync: sync failed" "Device: ${DEVICE} | exit ${SYNC_EXIT}"
     fi
 
     # ── Unmount ─────────────────────────────────────────────────────────────

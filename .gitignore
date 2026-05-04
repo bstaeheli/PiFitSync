@@ -1,29 +1,16 @@
 # -*- mode: conf -*-
 
+# Docker data
+docker/data/
+docker/docker-compose.yml
+
 # Build outputs
 debug/
 release/
 
 # Build artefacts
-fit-sync-ant
 fit-sync-usb
 endurain-tests
-99-fit-sync.rules
-fit-sync-usb.service
-fit-sync-epo.service
-fit-sync-ant.service
-fit-sync-setup.service
-mount-garmin@.service
-mount-fr945.service
-mount-edge540.service
-mount-edge840.service
-mount-bolt.service
-sync-fr945.service
-sync-edge540.service
-sync-edge840.service
-sync-bolt.service
-rwgps-sync-settings.json
-rwgps-sync.service
 
 *.o
 *.d

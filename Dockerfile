@@ -6,7 +6,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         make \
         pkg-config \
-        libusb-1.0-0-dev \
         libcurl4-openssl-dev \
         libjsoncpp-dev \
         libsqlite3-dev \
@@ -20,13 +19,15 @@ RUN make fit-sync-usb
 FROM debian:trixie-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libusb-1.0-0 \
         libcurl4t64 \
         libjsoncpp26 \
         libsqlite3-0 \
         gosu \
         jmtpfs \
         usbutils \
+        python3 \
+        python3-pip \
+    && pip3 install --no-cache-dir --break-system-packages apprise==1.9.9 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/fit-sync-usb /usr/local/libexec/fit-sync/fit-sync-usb

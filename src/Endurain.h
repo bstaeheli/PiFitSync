@@ -96,10 +96,8 @@ public:
 
 class EndurainClient;
 
-EndurainConfig ParseEndurainConfigText(const std::string &content);
-EndurainConfig LoadEndurainConfig(const std::string &path);
+EndurainConfigLoadResult LoadEndurainConfigFromEnv();
 EndurainConfigLoadResult LoadDefaultEndurainConfig();
-std::string GetDefaultEndurainConfigPath();
 std::string GetDefaultEndurainStateDbPath();
 std::string GetDefaultEndurainAuthStatePath();
 std::string ParseEndurainAccessToken(const std::string &response_body);

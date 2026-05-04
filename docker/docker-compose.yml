@@ -8,14 +8,11 @@
 #
 #   docker/data/
 #     fit-sync/lib/   →  /var/lib/fit-sync  (FIT archive + Endurain state DB)
-#     fit-sync/etc/   →  /etc/fit-sync      (endurain.conf, mode 0600)
 #
 # First-run setup (replace 1000 with your chosen UID/GID):
 #
-#   mkdir -p docker/data/fit-sync/lib docker/data/fit-sync/etc
+#   mkdir -p docker/data/fit-sync/lib
 #   sudo chown -R 1000:1000 docker/data/fit-sync/
-#   sudo install -o 1000 -g 1000 -m 0600 /dev/null docker/data/fit-sync/etc/endurain.conf
-#   # then fill in endurain.conf — see readme.md for the format
 #
 # Start / stop:
 #
@@ -40,7 +37,15 @@ services:
       FIT_SYNC_DEVICE: "fenix7pro"    # device label → mountpoint /media/<device>
       FIT_SYNC_UID: "1000"            # UID that owns data/fit-sync/ on the host
       FIT_SYNC_GID: "1000"            # GID that owns data/fit-sync/ on the host
-      NTFY_URL: ""                    # optional: https://ntfy.sh/your-topic  (leave empty to disable)
+      # ── Endurain upload (env-var config, Plan 017) ──
+      ENDURAIN_URL: ""                # required: https://endurain.example (leave empty to disable)
+      ENDURAIN_USERNAME: ""           # required when ENDURAIN_URL is set
+      ENDURAIN_PASSWORD: ""           # required when ENDURAIN_URL is set
+      ENDURAIN_ENABLED: "true"        # optional: set to "false" to disable upload
+      ENDURAIN_VERIFY_TLS: "true"     # optional: set to "false" to skip TLS verification
+      # ── Apprise notifications (Plan 017) ──
+      APPRISE_INFO_URLS: ""           # optional: comma-separated Apprise URLs for info events
+      APPRISE_ERROR_URLS: ""          # optional: comma-separated Apprise URLs for error events
 
     devices:
       # FUSE device — required for jmtpfs to mount the MTP filesystem.
@@ -58,12 +63,6 @@ services:
       - type: bind
         source: ./data/fit-sync/lib
         target: /var/lib/fit-sync
-
-      # Endurain credentials (read-only inside the container).
-      - type: bind
-        source: ./data/fit-sync/etc
-        target: /etc/fit-sync
-        read_only: true
 
     logging:
       driver: "json-file"

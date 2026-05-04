@@ -79,17 +79,6 @@ struct CurlResponse
     std::string body;
 };
 
-std::string Trim(const std::string &value)
-{
-    const std::string whitespace = " \t\r\n";
-    const std::string::size_type start = value.find_first_not_of(whitespace);
-    if (start == std::string::npos) {
-        return "";
-    }
-    const std::string::size_type end = value.find_last_not_of(whitespace);
-    return value.substr(start, end - start + 1);
-}
-
 std::string GetEnvValueOrDefault(const char *name, const char *default_value)
 {
     const char *value = std::getenv(name);
@@ -98,11 +87,6 @@ std::string GetEnvValueOrDefault(const char *name, const char *default_value)
     }
 
     return std::string(default_value);
-}
-
-std::string GetDefaultConfigRoot()
-{
-    return GetEnvValueOrDefault("FIT_SYNC_CONFIG_ROOT", "/etc/fit-sync");
 }
 
 std::string GetDefaultStateRoot()
@@ -175,24 +159,6 @@ bool ParseBool(const std::string &key, const std::string &value)
     std::ostringstream msg;
     msg << "Invalid boolean value for " << key;
     throw std::runtime_error(msg.str());
-}
-
-void ValidateConfigFile(const std::string &path)
-{
-    struct stat info;
-    if (::lstat(path.c_str(), &info) != 0) {
-        ThrowErrno("lstat(" + path + ")");
-    }
-
-    if (!S_ISREG(info.st_mode)) {
-        throw std::runtime_error("Endurain config must be a regular file");
-    }
-    if (info.st_uid != geteuid()) {
-        throw std::runtime_error("Endurain config must be owned by the effective user");
-    }
-    if ((info.st_mode & 0777) != 0600) {
-        throw std::runtime_error("Endurain config must be mode 0600");
-    }
 }
 
 std::string ReadTextFile(const std::string &path)
@@ -471,90 +437,59 @@ CurlResponse PerformMultipartUpload(
 
 namespace FitSync {
 
-EndurainConfig ParseEndurainConfigText(const std::string &content)
-{
-    EndurainConfig config;
-
-    std::istringstream input(content);
-    std::string line;
-    while (std::getline(input, line)) {
-        const std::string trimmed = Trim(line);
-        if (trimmed.empty() || trimmed[0] == '#') {
-            continue;
-        }
-
-        const std::string::size_type separator = trimmed.find('=');
-        if (separator == std::string::npos) {
-            throw std::runtime_error("Invalid Endurain config line");
-        }
-
-        const std::string key = Trim(trimmed.substr(0, separator));
-        const std::string value = Trim(trimmed.substr(separator + 1));
-        if (key == "endurain_url") {
-            config.base_url = value;
-        }
-        else if (key == "endurain_username") {
-            config.username = value;
-        }
-        else if (key == "endurain_password") {
-            config.password = value;
-        }
-        else if (key == "endurain_enabled") {
-            config.enabled = ParseBool(key, value);
-        }
-        else if (key == "endurain_verify_tls") {
-            config.verify_tls = ParseBool(key, value);
-        }
-    }
-
-    if (config.base_url.empty()) {
-        throw std::runtime_error("Missing endurain_url");
-    }
-    if (config.username.empty()) {
-        throw std::runtime_error("Missing endurain_username");
-    }
-    if (config.password.empty()) {
-        throw std::runtime_error("Missing endurain_password");
-    }
-
-    return config;
-}
-
-EndurainConfig LoadEndurainConfig(const std::string &path)
-{
-    ValidateConfigFile(path);
-    return ParseEndurainConfigText(ReadTextFile(path));
-}
-
-EndurainConfigLoadResult LoadDefaultEndurainConfig()
+EndurainConfigLoadResult LoadEndurainConfigFromEnv()
 {
     EndurainConfigLoadResult result;
-    const std::string path = GetDefaultEndurainConfigPath();
 
-    struct stat info;
-    if (::lstat(path.c_str(), &info) != 0) {
-        if (errno == ENOENT) {
-            return result;
-        }
-        result.file_present = true;
-        result.error_message = std::strerror(errno);
+    const char *url = std::getenv("ENDURAIN_URL");
+    if (url == nullptr || url[0] == '\0') {
+        // No ENDURAIN_URL → Endurain disabled (not an error).
         return result;
     }
 
+    // URL is set → mark config as present (preserves caller semantics
+    // in RunEndurainBootstrap / InitializeEndurain).
     result.file_present = true;
+
     try {
-        result.config = LoadEndurainConfig(path);
-        result.enabled = result.config.enabled;
+        EndurainConfig config;
+        config.base_url = url;
+
+        const char *username = std::getenv("ENDURAIN_USERNAME");
+        if (username == nullptr || username[0] == '\0') {
+            throw std::runtime_error("ENDURAIN_URL is set but ENDURAIN_USERNAME is missing");
+        }
+        config.username = username;
+
+        const char *password = std::getenv("ENDURAIN_PASSWORD");
+        if (password == nullptr || password[0] == '\0') {
+            throw std::runtime_error("ENDURAIN_URL is set but ENDURAIN_PASSWORD is missing");
+        }
+        config.password = password;
+
+        const char *enabled = std::getenv("ENDURAIN_ENABLED");
+        if (enabled != nullptr && enabled[0] != '\0') {
+            config.enabled = ParseBool("ENDURAIN_ENABLED", std::string(enabled));
+        }
+
+        const char *verify_tls = std::getenv("ENDURAIN_VERIFY_TLS");
+        if (verify_tls != nullptr && verify_tls[0] != '\0') {
+            config.verify_tls = ParseBool("ENDURAIN_VERIFY_TLS", std::string(verify_tls));
+        }
+
+        result.config = config;
+        result.enabled = config.enabled;
     }
     catch (const std::exception &e) {
         result.error_message = e.what();
     }
+
     return result;
 }
 
-std::string GetDefaultEndurainConfigPath()
+EndurainConfigLoadResult LoadDefaultEndurainConfig()
 {
-    return JoinPath(GetDefaultConfigRoot(), "endurain.conf");
+    return LoadEndurainConfigFromEnv();
 }
 
 std::string GetDefaultEndurainStateDbPath()

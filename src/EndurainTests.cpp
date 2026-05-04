@@ -681,42 +681,136 @@ EndurainUploadWorkflowCallbacks MakeRealUploadCallbacks(
     return callbacks;
 }
 
-void TestParseEndurainConfigTextDefaults()
-{
-    const std::string content =
-        "endurain_url=https://endurain.example\n"
-        "endurain_username=test-user\n"
-        "endurain_password=secret\n";
+// ── Env-var config tests (Plan 017) ────────────────────────────────────────
 
-    const EndurainConfig config = ParseEndurainConfigText(content);
-    Assert(config.base_url == "https://endurain.example", "base URL mismatch");
-    Assert(config.username == "test-user", "username mismatch");
-    Assert(config.password == "secret", "password mismatch");
-    Assert(config.enabled, "enabled should default to true");
-    Assert(config.verify_tls, "verify_tls should default to true");
+/** Helper: unset all ENDURAIN_* env vars to get a clean slate. */
+void ClearEndurainEnvVars()
+{
+    unsetenv("ENDURAIN_URL");
+    unsetenv("ENDURAIN_USERNAME");
+    unsetenv("ENDURAIN_PASSWORD");
+    unsetenv("ENDURAIN_ENABLED");
+    unsetenv("ENDURAIN_VERIFY_TLS");
 }
 
-void TestLoadEndurainConfigRejectsWorldReadableFile()
+void TestLoadEndurainConfigFromEnvAllRequired()
 {
-    const std::string path = "/tmp/fit-sync-endurain-permissions.conf";
-    {
-        std::ofstream out(path.c_str());
-        out << "endurain_url=https://endurain.example\n";
-        out << "endurain_username=test-user\n";
-        out << "endurain_password=secret\n";
-    }
-    ::chmod(path.c_str(), 0644);
+    ClearEndurainEnvVars();
+    ScopedEnvVar url("ENDURAIN_URL", "https://endurain.example");
+    ScopedEnvVar user("ENDURAIN_USERNAME", "test-user");
+    ScopedEnvVar pass("ENDURAIN_PASSWORD", "secret");
 
-    bool rejected = false;
-    try {
-        (void)LoadEndurainConfig(path);
-    }
-    catch (const std::exception &) {
-        rejected = true;
-    }
+    const EndurainConfigLoadResult result = LoadEndurainConfigFromEnv();
+    Assert(result.file_present, "env config present should set file_present=true");
+    Assert(result.enabled, "env config should be enabled by default");
+    Assert(result.error_message.empty(), "env config should have no error");
+    Assert(result.config.base_url == "https://endurain.example", "base URL mismatch");
+    Assert(result.config.username == "test-user", "username mismatch");
+    Assert(result.config.password == "secret", "password mismatch");
+    Assert(result.config.enabled, "enabled should default to true");
+    Assert(result.config.verify_tls, "verify_tls should default to true");
+}
 
-    std::remove(path.c_str());
-    Assert(rejected, "world-readable config should be rejected");
+void TestLoadEndurainConfigFromEnvDisabledWhenUrlMissing()
+{
+    ClearEndurainEnvVars();
+    // No ENDURAIN_URL set → Endurain disabled
+
+    const EndurainConfigLoadResult result = LoadEndurainConfigFromEnv();
+    Assert(!result.file_present, "missing URL → file_present=false");
+    Assert(!result.enabled, "missing URL → disabled");
+    Assert(result.error_message.empty(), "missing URL is not an error, just disabled");
+}
+
+void TestLoadEndurainConfigFromEnvMissingUsername()
+{
+    ClearEndurainEnvVars();
+    ScopedEnvVar url("ENDURAIN_URL", "https://endurain.example");
+    // No username
+
+    const EndurainConfigLoadResult result = LoadEndurainConfigFromEnv();
+    Assert(result.file_present, "URL present → file_present=true");
+    Assert(!result.enabled, "missing username → disabled");
+    Assert(!result.error_message.empty(), "missing username → error message");
+}
+
+void TestLoadEndurainConfigFromEnvMissingPassword()
+{
+    ClearEndurainEnvVars();
+    ScopedEnvVar url("ENDURAIN_URL", "https://endurain.example");
+    ScopedEnvVar user("ENDURAIN_USERNAME", "test-user");
+    // No password
+
+    const EndurainConfigLoadResult result = LoadEndurainConfigFromEnv();
+    Assert(result.file_present, "URL present → file_present=true");
+    Assert(!result.enabled, "missing password → disabled");
+    Assert(!result.error_message.empty(), "missing password → error message");
+}
+
+void TestLoadEndurainConfigFromEnvExplicitDisabled()
+{
+    ClearEndurainEnvVars();
+    ScopedEnvVar url("ENDURAIN_URL", "https://endurain.example");
+    ScopedEnvVar user("ENDURAIN_USERNAME", "test-user");
+    ScopedEnvVar pass("ENDURAIN_PASSWORD", "secret");
+    ScopedEnvVar enabled("ENDURAIN_ENABLED", "false");
+
+    const EndurainConfigLoadResult result = LoadEndurainConfigFromEnv();
+    Assert(result.file_present, "env config present");
+    Assert(!result.enabled, "explicitly disabled");
+    Assert(!result.config.enabled, "config.enabled should be false");
+    Assert(result.error_message.empty(), "explicit disable is not an error");
+}
+
+void TestLoadEndurainConfigFromEnvVerifyTlsFalse()
+{
+    ClearEndurainEnvVars();
+    ScopedEnvVar url("ENDURAIN_URL", "https://endurain.example");
+    ScopedEnvVar user("ENDURAIN_USERNAME", "test-user");
+    ScopedEnvVar pass("ENDURAIN_PASSWORD", "secret");
+    ScopedEnvVar tls("ENDURAIN_VERIFY_TLS", "false");
+
+    const EndurainConfigLoadResult result = LoadEndurainConfigFromEnv();
+    Assert(result.file_present, "env config present");
+    Assert(result.enabled, "should be enabled");
+    Assert(!result.config.verify_tls, "verify_tls should be false");
+}
+
+void TestLoadEndurainConfigFromEnvInvalidBoolReportsError()
+{
+    ClearEndurainEnvVars();
+    ScopedEnvVar url("ENDURAIN_URL", "https://endurain.example");
+    ScopedEnvVar user("ENDURAIN_USERNAME", "test-user");
+    ScopedEnvVar pass("ENDURAIN_PASSWORD", "secret");
+    ScopedEnvVar enabled("ENDURAIN_ENABLED", "yes");  // invalid boolean
+
+    const EndurainConfigLoadResult result = LoadEndurainConfigFromEnv();
+    Assert(result.file_present, "URL present → file_present=true");
+    Assert(!result.enabled, "invalid bool → disabled");
+    Assert(!result.error_message.empty(), "invalid bool → error message");
+}
+
+void TestLoadDefaultEndurainConfigUsesEnvVars()
+{
+    ClearEndurainEnvVars();
+    ScopedEnvVar url("ENDURAIN_URL", "https://endurain.example");
+    ScopedEnvVar user("ENDURAIN_USERNAME", "default-user");
+    ScopedEnvVar pass("ENDURAIN_PASSWORD", "default-pass");
+
+    const EndurainConfigLoadResult result = LoadDefaultEndurainConfig();
+    Assert(result.file_present, "LoadDefaultEndurainConfig should use env vars");
+    Assert(result.enabled, "should be enabled");
+    Assert(result.config.base_url == "https://endurain.example", "base URL from env");
+    Assert(result.config.username == "default-user", "username from env");
+}
+
+void TestLoadDefaultEndurainConfigDisabledWhenNoEnvVars()
+{
+    ClearEndurainEnvVars();
+
+    const EndurainConfigLoadResult result = LoadDefaultEndurainConfig();
+    Assert(!result.file_present, "no env vars → file_present=false");
+    Assert(!result.enabled, "no env vars → disabled");
 }
 
 void TestDefaultSystemPathContractIgnoresHomeDirectory()
@@ -726,34 +820,10 @@ void TestDefaultSystemPathContractIgnoresHomeDirectory()
 
     Assert(GetUserDataDir() == "/var/lib/fit-sync",
         "default durable state root should not come from HOME");
-    Assert(GetDefaultEndurainConfigPath() == "/etc/fit-sync/endurain.conf",
-        "default Endurain config path mismatch");
     Assert(GetDefaultEndurainStateDbPath() == "/var/lib/fit-sync/endurain-upload-state.db",
         "default Endurain upload-state path mismatch");
     Assert(GetDefaultEndurainAuthStatePath() == "/var/lib/fit-sync/endurain-auth-state.json",
         "default Endurain auth-state path mismatch");
-}
-
-void TestDefaultEndurainConfigHonorsExplicitConfigRootOverride()
-{
-    ScopedTempDir temp_dir;
-    ScopedEnvVar home_env("HOME", temp_dir.Path() + "/home");
-    ScopedEnvVar config_root_env("FIT_SYNC_CONFIG_ROOT", temp_dir.Path() + "/etc/fit-sync");
-
-    const std::string config_path = temp_dir.Path() + "/etc/fit-sync/endurain.conf";
-    MakeDirectoryPath(temp_dir.Path() + "/etc/fit-sync");
-    {
-        std::ofstream out(config_path.c_str());
-        out << "endurain_url=https://endurain.example\n";
-        out << "endurain_username=test-user\n";
-        out << "endurain_password=secret\n";
-    }
-    ::chmod(config_path.c_str(), 0600);
-
-    const EndurainConfigLoadResult result = LoadDefaultEndurainConfig();
-    Assert(result.file_present, "override config path should be detected");
-    Assert(result.error_message.empty(), "override config path should load cleanly");
-    Assert(result.config.base_url == "https://endurain.example", "override config base URL mismatch");
 }
 
 void TestStoragePathHonorsExplicitStateRootOverride()
@@ -1956,10 +2026,17 @@ void TestFitSleepStageFiltering()
 int main()
 {
     TestDefaultSystemPathContractIgnoresHomeDirectory();
-    TestDefaultEndurainConfigHonorsExplicitConfigRootOverride();
     TestStoragePathHonorsExplicitStateRootOverride();
-    TestParseEndurainConfigTextDefaults();
-    TestLoadEndurainConfigRejectsWorldReadableFile();
+    // Plan 017: env-var config tests
+    TestLoadEndurainConfigFromEnvAllRequired();
+    TestLoadEndurainConfigFromEnvDisabledWhenUrlMissing();
+    TestLoadEndurainConfigFromEnvMissingUsername();
+    TestLoadEndurainConfigFromEnvMissingPassword();
+    TestLoadEndurainConfigFromEnvExplicitDisabled();
+    TestLoadEndurainConfigFromEnvVerifyTlsFalse();
+    TestLoadEndurainConfigFromEnvInvalidBoolReportsError();
+    TestLoadDefaultEndurainConfigUsesEnvVars();
+    TestLoadDefaultEndurainConfigDisabledWhenNoEnvVars();
     TestUploadStateStoreDeduplicatesRecords();
     TestParseEndurainAccessToken();
     TestIsMonitoringFileType();

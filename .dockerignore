@@ -5,8 +5,4 @@
 !src/*.cpp
 !src/*.h
 !src/Makefile
-!src/*.in
-!src/*.sh
-!src/*.py
-!src/*.json
 !docker/entrypoint.sh
