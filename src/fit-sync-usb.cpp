@@ -117,14 +117,11 @@ std::string ComputeContentHash(const Buffer &fit_file)
 
 EndurainUploadRecord BuildReplayRecord(const fit::FitFileId &fid, const std::string &file_name, const std::string &content_hash)
 {
-    // v2-only: always identity_version=2
     EndurainUploadRecord record = {
         static_cast<unsigned>(fid.SerialNumber.value),
         fid.TimeCreated.value,
         fid.Type.value,
-        file_name,
         content_hash,
-        2,
     };
     return record;
 }

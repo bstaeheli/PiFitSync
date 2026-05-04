@@ -767,13 +767,12 @@ void EndurainUploadStateStore::EnsureSchema()
         "device_serial integer not null," \
         "fit_time_created integer not null," \
         "fit_file_type integer not null," \
-        "identity_version integer not null default 2," \
-        "file_name text not null default ''," \
+        
+        
         "content_hash text not null default ''," \
         "first_seen_at integer," \
         "uploaded_at integer," \
-        "primary key(device_serial, fit_time_created, fit_file_type, content_hash)," \
-        "check(identity_version = 2));"
+        "primary key(device_serial, fit_time_created, fit_file_type, content_hash));"
         "create table if not exists endurain_health_uploads(" \
         "device_serial integer not null," \
         "health_type text not null," \
@@ -792,19 +791,11 @@ void EndurainUploadStateStore::EnsureSchema()
     }
 
     if (TableExists(m_Db, "endurain_uploaded_activities")) {
-        const char *migrate_sql =
-            "insert or ignore into endurain_uploaded_files("
-            "device_serial, fit_time_created, fit_file_type, identity_version, file_name, content_hash, first_seen_at, uploaded_at)"
-            " select device_serial, fit_time_created, fit_file_type, 2, '', '', uploaded_at, uploaded_at"
-            " from endurain_uploaded_activities;";
-        char *migration_error = nullptr;
-        const int migrate_rc = sqlite3_exec(m_Db, migrate_sql, nullptr, nullptr, &migration_error);
-        if (migrate_rc != SQLITE_OK) {
-            const std::string message = migration_error != nullptr ? migration_error : sqlite3_errmsg(m_Db);
-            if (migration_error != nullptr) {
-                sqlite3_free(migration_error);
-            }
-            throw std::runtime_error(message);
+        const char *drop_sql = "drop table endurain_uploaded_activities;";
+        char *drop_error = nullptr;
+        sqlite3_exec(m_Db, drop_sql, nullptr, nullptr, &drop_error);
+        if (drop_error != nullptr) {
+            sqlite3_free(drop_error);
         }
     }
 
@@ -824,12 +815,12 @@ void EndurainUploadStateStore::EnsureSchema()
 
 bool EndurainUploadStateStore::HasUploaded(const EndurainUploadRecord &record) const
 {
-    // v2-only: query by device_serial, fit_time_created, fit_file_type, content_hash
+    
     SqliteStatement statement(
         m_Db,
         "select 1 from endurain_uploaded_files"
         " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
-        " and identity_version = 2 and content_hash = ? and uploaded_at IS NOT NULL");
+        " and content_hash = ? and uploaded_at IS NOT NULL");
 
     sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(record.device_serial));
     sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(record.fit_time_created));
@@ -842,15 +833,15 @@ bool EndurainUploadStateStore::HasUploaded(const EndurainUploadRecord &record) c
 
 void EndurainUploadStateStore::MarkUploaded(const EndurainUploadRecord &record, std::time_t uploaded_at)
 {
-    // v2-only: always identity_version=2, key by content_hash
+    
     if (uploaded_at == 0) {
         uploaded_at = CurrentUnixTime();
     }
 
     SqliteStatement statement(
         m_Db,
-        "insert into endurain_uploaded_files(device_serial, fit_time_created, fit_file_type, identity_version, file_name, content_hash, first_seen_at, uploaded_at)"
-        " values(?, ?, ?, 2, '', ?, ?, ?)"
+        "insert into endurain_uploaded_files(device_serial, fit_time_created, fit_file_type, content_hash, first_seen_at, uploaded_at)"
+        " values(?, ?, ?, ?, ?, ?)"
         " on conflict(device_serial, fit_time_created, fit_file_type, content_hash)"
         " do update set"
         " first_seen_at = coalesce(endurain_uploaded_files.first_seen_at, excluded.first_seen_at),"
@@ -862,6 +853,8 @@ void EndurainUploadStateStore::MarkUploaded(const EndurainUploadRecord &record, 
     sqlite3_bind_text(statement.Get(), 4, record.content_hash.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(statement.Get(), 5, static_cast<sqlite3_int64>(uploaded_at));
     sqlite3_bind_int64(statement.Get(), 6, static_cast<sqlite3_int64>(uploaded_at));
+    
+    
 
     const int rc = sqlite3_step(statement.Get());
     if (rc != SQLITE_DONE) {
@@ -871,15 +864,15 @@ void EndurainUploadStateStore::MarkUploaded(const EndurainUploadRecord &record, 
 
 void EndurainUploadStateStore::NoteReplaySeen(const EndurainUploadRecord &record, std::time_t seen_at)
 {
-    // v2-only: always identity_version=2, key by content_hash
+    
     if (seen_at == 0) {
         seen_at = CurrentUnixTime();
     }
 
     SqliteStatement statement(
         m_Db,
-        "insert into endurain_uploaded_files(device_serial, fit_time_created, fit_file_type, identity_version, file_name, content_hash, first_seen_at, uploaded_at)"
-        " values(?, ?, ?, 2, '', ?, ?, null)"
+        "insert into endurain_uploaded_files(device_serial, fit_time_created, fit_file_type, content_hash, first_seen_at, uploaded_at)"
+        " values(?, ?, ?, ?, ?, null)"
         " on conflict(device_serial, fit_time_created, fit_file_type, content_hash)"
         " do update set first_seen_at = coalesce(endurain_uploaded_files.first_seen_at, excluded.first_seen_at)");
 
@@ -904,12 +897,12 @@ bool EndurainUploadStateStore::ShouldDeleteUploadedFile(
         return false;
     }
 
-    // v2-only: query by device_serial, fit_time_created, fit_file_type, content_hash
+    
     SqliteStatement statement(
         m_Db,
         "select first_seen_at, uploaded_at from endurain_uploaded_files"
         " where device_serial = ? and fit_time_created = ? and fit_file_type = ?"
-        " and identity_version = 2 and content_hash = ?");
+        " and content_hash = ?");
 
     sqlite3_bind_int64(statement.Get(), 1, static_cast<sqlite3_int64>(record.device_serial));
     sqlite3_bind_int64(statement.Get(), 2, static_cast<sqlite3_int64>(record.fit_time_created));

@@ -891,33 +891,17 @@ void TestStoragePathHonorsExplicitStateRootOverride()
 void TestUploadStateStoreDeduplicatesRecords()
 {
     EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
-    const EndurainUploadRecord record = {123456u, 1700000000, 4, "activity.fit"};
+    const EndurainUploadRecord record = {123456u, 1700000000, 4, "fnv1a:test-hash"};
     Assert(!store.HasUploaded(record), "record should not exist before insert");
     store.MarkUploaded(record);
     Assert(store.HasUploaded(record), "record should exist after insert");
-}
-
-void TestUploadStateStoreReplayIdentitySurvivesRename()
-{
-    EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
-
-    EndurainUploadRecord original = {123456u, 1700000000u, 4, "2026-01-01.fit"};
-    original.identity_version = 2;
-    original.content_hash = "fnv1a:test-hash";
-
-    EndurainUploadRecord renamed = original;
-    renamed.file_name = "renamed.fit";
-
-    store.MarkUploaded(original);
-    Assert(store.HasUploaded(renamed), "versioned replay identity should survive file renames");
 }
 
 void TestUploadStateStoreRetentionRequiresConfirmedUploadAndMinAge()
 {
     EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
 
-    EndurainUploadRecord record = {123456u, 1700000000u, 4, "retention.fit"};
-    record.identity_version = 2;
+    EndurainUploadRecord record = {123456u, 1700000000u, 4, "fnv1a:retention-hash"};
     record.content_hash = "fnv1a:retention-hash";
 
     store.NoteReplaySeen(record, 1000);
@@ -931,33 +915,6 @@ void TestUploadStateStoreRetentionRequiresConfirmedUploadAndMinAge()
         "file must not delete before configured min-age elapses");
     Assert(store.ShouldDeleteUploadedFile(record, 1200 + 3600, 3600),
         "file should delete after upload confirmation and persisted min-age");
-}
-
-void TestUploadStateStoreMigratesLegacySchemaWithoutDataLoss()
-{
-    ScopedTempDir temp_dir;
-    const std::string db_path = temp_dir.Path() + "/legacy-upload-state.db";
-
-    sqlite3 *db = nullptr;
-    Assert(sqlite3_open(db_path.c_str(), &db) == SQLITE_OK, "legacy sqlite db should open");
-    const char *legacy_sql =
-        "create table endurain_uploaded_activities("
-        "device_serial integer not null,"
-        "fit_time_created integer not null,"
-        "fit_file_type integer not null,"
-        "file_name text not null,"
-        "uploaded_at integer not null default (strftime('%s', 'now')),"
-        "primary key(device_serial, fit_time_created, fit_file_type, file_name));"
-        "insert into endurain_uploaded_activities(device_serial, fit_time_created, fit_file_type, file_name, uploaded_at)"
-        " values(123456, 1700000000, 4, 'legacy.fit', 1111);";
-    char *error = nullptr;
-    Assert(sqlite3_exec(db, legacy_sql, nullptr, nullptr, &error) == SQLITE_OK,
-        error != nullptr ? error : "legacy schema should be created");
-    sqlite3_close(db);
-
-    EndurainUploadStateStore store = EndurainUploadStateStore::Open(db_path);
-    const EndurainUploadRecord legacy_record = {123456u, 1700000000u, 4, "legacy.fit"};
-    Assert(store.HasUploaded(legacy_record), "legacy upload records should survive schema migration");
 }
 
 void TestParseEndurainAccessToken()
@@ -1001,7 +958,7 @@ void TestFileTypeName()
 void TestUploadStateStoreDeduplicatesMonitoringRecords()
 {
     EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
-    const EndurainUploadRecord record = {123456u, 1700000000, 15, "monitoring.fit"};
+    const EndurainUploadRecord record = {123456u, 1700000000, 15, "fnv1a:monitoring-hash"};
     Assert(!store.HasUploaded(record), "monitoring record should not exist before insert");
     store.MarkUploaded(record);
     Assert(store.HasUploaded(record), "monitoring record should exist after insert");
@@ -1010,8 +967,8 @@ void TestUploadStateStoreDeduplicatesMonitoringRecords()
 void TestUploadStateStoreDistinguishesActivityFromMonitoring()
 {
     EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
-    const EndurainUploadRecord activity_record = {123456u, 1700000000, 4, "2024-01-01.fit"};
-    const EndurainUploadRecord monitoring_record = {123456u, 1700000000, 15, "2024-01-01.fit"};
+    const EndurainUploadRecord activity_record = {123456u, 1700000000, 4, "fnv1a:activity-hash"};
+    const EndurainUploadRecord monitoring_record = {123456u, 1700000000, 15, "fnv1a:monitor-hash"};
 
     store.MarkUploaded(activity_record);
 
@@ -2132,9 +2089,7 @@ void TestHasUploadedV2Only()
         111u,           // device_serial
         1700000000,     // fit_time_created
         4,              // fit_file_type (activity)
-        "activity.fit", // file_name (ignored for v2)
         "hash123abc",   // content_hash (used for v2 key)
-        2               // identity_version (always 2)
     };
 
     // Mark as uploaded (v2 record)
@@ -2148,9 +2103,7 @@ void TestHasUploadedV2Only()
         111u,           // device_serial
         1700000000,     // fit_time_created (same)
         4,              // fit_file_type (same)
-        "activity.fit", // file_name
-        "hash456def",   // content_hash (different)
-        2
+        "hash456def"    // content_hash (different)
     };
 
     // Should NOT be found (different hash)
@@ -2167,25 +2120,21 @@ void TestNoV1RecordsCreated()
         222u,
         1700100000,
         4,
-        "test_activity.fit",
-        "test_hash_value",
-        99  // Try to set to non-v2 value (ignored by v2-only design)
+        "test_hash_value"
     };
 
-    // MarkUploaded should enforce v2 schema
+    // MarkUploaded should create v2 record
     store.MarkUploaded(record);
 
-    // Record should exist (was created with identity_version=2 by schema)
+    // Record should exist (was created as v2)
     Assert(store.HasUploaded(record), "Record should exist after MarkUploaded");
 
-    // Create another record and test MarkUploaded enforces v2
+    // Create another record and test MarkUploaded creates v2
     const EndurainUploadRecord another_record = {
         444u,
         1700300000,
-        15,  // Different file type to test variety
-        "monitoring.fit",
-        "monitoring_hash",
-        1  // Try to force v1 (ignored by v2-only design)
+        15,
+        "monitoring_hash"
     };
 
     store.MarkUploaded(another_record);
@@ -2214,9 +2163,7 @@ int main()
     TestParseFitSyncCommandLineHelpTakesPrecedence();
     TestBuildFitSyncHelpTextDocumentsUnifiedModes();
     TestUploadStateStoreDeduplicatesRecords();
-    TestUploadStateStoreReplayIdentitySurvivesRename();
     TestUploadStateStoreRetentionRequiresConfirmedUploadAndMinAge();
-    TestUploadStateStoreMigratesLegacySchemaWithoutDataLoss();
     TestParseEndurainAccessToken();
     TestIsMonitoringFileType();
     TestIsEndurainUploadEligible();

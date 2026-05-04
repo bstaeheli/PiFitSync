@@ -32,9 +32,7 @@ struct EndurainUploadRecord
     unsigned device_serial;
     std::uint32_t fit_time_created;
     int fit_file_type;
-    std::string file_name;
     std::string content_hash;
-    int identity_version = 1;
 };
 
 /** A single sleep stage segment for the health sleep POST request. */

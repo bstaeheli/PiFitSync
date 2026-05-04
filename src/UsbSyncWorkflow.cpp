@@ -93,9 +93,7 @@ void EndurainUploadWorkflow::UploadAfterCopy(
         static_cast<unsigned>(fid.SerialNumber.value),
         fid.TimeCreated.value,
         fid.Type.value,
-        file_name,
         content_hash,
-        2,
     };
 
     try {
