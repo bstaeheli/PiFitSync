@@ -115,6 +115,8 @@ std::string ComputeContentHash(const Buffer &fit_file)
     return content_hash.str();
 }
 
+// v2-only record builder: always uses content_hash-based identity, ignores file_name
+// (file_name parameter retained for compatibility with existing call sites)
 EndurainUploadRecord BuildReplayRecord(const fit::FitFileId &fid, const std::string &file_name, const std::string &content_hash)
 {
     EndurainUploadRecord record = {
