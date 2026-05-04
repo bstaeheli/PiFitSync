@@ -1,9 +1,0 @@
-{
-    "apiKey" : "@@RWGPS_SYNC_API_KEY@@",
-    "userEmail" : "@@RWGPS_SYNC_USER_EMAIL@@",
-    "userPassword": "@@RWGPS_SYNC_USER_PASSWORD@@",
-    "syncDirGpx" : "@@RWGPS_DIR@@/GPX",
-    "syncDirJson" : "@@RWGPS_DIR@@/Json",
-    "stateFile" : "@@STATE_DIR@@/rwgps-sync-state.db",
-    "logFile" : "@@STATE_DIR@@/rwgps-sync.log"
-}
