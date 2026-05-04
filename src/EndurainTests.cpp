@@ -902,7 +902,6 @@ void TestUploadStateStoreRetentionRequiresConfirmedUploadAndMinAge()
     EndurainUploadStateStore store = EndurainUploadStateStore::OpenInMemory();
 
     EndurainUploadRecord record = {123456u, 1700000000u, 4, "fnv1a:retention-hash"};
-    record.content_hash = "fnv1a:retention-hash";
 
     store.NoteReplaySeen(record, 1000);
     Assert(!store.ShouldDeleteUploadedFile(record, 1000 + 86400, 0),

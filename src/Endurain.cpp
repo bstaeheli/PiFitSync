@@ -767,8 +767,6 @@ void EndurainUploadStateStore::EnsureSchema()
         "device_serial integer not null," \
         "fit_time_created integer not null," \
         "fit_file_type integer not null," \
-        
-        
         "content_hash text not null default ''," \
         "first_seen_at integer," \
         "uploaded_at integer," \
@@ -864,7 +862,6 @@ void EndurainUploadStateStore::MarkUploaded(const EndurainUploadRecord &record, 
 
 void EndurainUploadStateStore::NoteReplaySeen(const EndurainUploadRecord &record, std::time_t seen_at)
 {
-    
     if (seen_at == 0) {
         seen_at = CurrentUnixTime();
     }
