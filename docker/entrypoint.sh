@@ -140,21 +140,23 @@ while true; do
         continue
     fi
 
-    # ── Run fit-sync-usb (drop privileges via gosu) ─────────────────────────
-    # Pass Activity and Monitor as explicit start directories so the binary
-    # skips the ~50 irrelevant GARMIN subdirectories over slow MTP/FUSE.
-    # fit-sync-usb now accepts multiple DIR arguments in a single invocation.
-    SYNC_EXIT=0
+    # Build SCAN_DIRS array with Activity/ and Monitor/ directories
     SCAN_DIRS=()
     for subdir in Activity Monitor; do
-        [ -d "${GARMIN_DIR}/${subdir}" ] && SCAN_DIRS+=("${GARMIN_DIR}/${subdir}")
+        if [ -d "${GARMIN_DIR}/${subdir}" ]; then
+            SCAN_DIRS+=("${GARMIN_DIR}/${subdir}")
+        fi
     done
+
+    # Validate SCAN_DIRS and skip if empty
     if [ ${#SCAN_DIRS[@]} -eq 0 ]; then
         echo "fit-sync: no Activity or Monitor directories found under ${GARMIN_DIR}" >&2
         fusermount -u "${MOUNTPOINT}" 2>/dev/null || true
         sleep 5
         continue
     fi
+
+    # Invoke fit-sync-usb with SCAN_DIRS
     echo "fit-sync: starting sync: ${SCAN_DIRS[*]}"
     notify info "fit-sync: sync started" "Device: ${DEVICE}"
     gosu "${FIT_SYNC_UID}:${FIT_SYNC_GID}" \

@@ -565,17 +565,27 @@ int main(int argc, char **argv)
     InitializeEndurain();
 
     try {
-        for (int i = optind; i < argc; ++i)
-            g_DelayedDirs.push(argv[i]);
-        while(! g_DelayedDirs.empty()) {
+        for (int i = optind; i < argc; ++i) {
+            std::string dir = argv[i];
+            struct stat buf;
+            if (stat(dir.c_str(), &buf) != 0 || !S_ISDIR(buf.st_mode)) {
+                std::ostringstream msg;
+                msg << "Invalid directory: " << dir;
+                throw std::runtime_error(msg.str());
+            }
+            g_DelayedDirs.push(dir);
+        }
+
+        while (!g_DelayedDirs.empty()) {
             auto path = g_DelayedDirs.front();
             g_DelayedDirs.pop();
             ScanDir(path);
         }
     }
-    catch (std::exception &e) {
-        std::cout << e.what() << "\n";
+    catch (const std::exception &e) {
+        std::cerr << "Error: " << e.what() << "\n";
         syslog(LOG_ERR, "%s", e.what());
+        return 1;
     }
 
     ReleasePidLock(g_PidFile);
