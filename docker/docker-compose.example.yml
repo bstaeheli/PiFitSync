@@ -1,4 +1,7 @@
-# PiFitSync — production Docker Compose
+# PiFitSync — Docker Compose template
+#
+# Copy this file to docker-compose.yml and adjust as needed:
+#   cp docker-compose.example.yml docker-compose.yml
 #
 # Data is stored relative to this file under ./data/ so the entire stack
 # can be backed up or moved with a single directory.
@@ -33,6 +36,11 @@ services:
     restart: unless-stopped
     privileged: true                  # required for FUSE (jmtpfs) and USB device access
 
+    # DNS — set to your local DNS server if Docker's embedded resolver
+    # does not forward queries correctly (common on bridge networks).
+    dns:
+      - ${FIT_SYNC_DNS:-8.8.8.8}
+
     environment:
       FIT_SYNC_DEVICE: "${FIT_SYNC_DEVICE:-fenix7pro}"    # device label → mountpoint /media/<device>
       FIT_SYNC_UID: "${FIT_SYNC_UID:-1000}"               # UID that owns data/fit-sync/ on the host
@@ -64,10 +72,10 @@ services:
       - type: bind
         source: ./data/fit-sync/lib
         target: /var/lib/fit-sync
-    # Prefer Docker secrets or a local .env file for ENDURAIN_* and APPRISE_* values.
 
-    extra_hosts:
-      - "endurain.hab.ooo:${ENDURAIN_HOST_IP:-}"
+    # Uncomment and set if ENDURAIN_URL host is not resolvable via DNS:
+    # extra_hosts:
+    #   - "endurain.example.com:${ENDURAIN_HOST_IP:-}"
 
     logging:
       driver: "json-file"
