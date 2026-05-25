@@ -6,6 +6,8 @@ Garmin to Endurain Importer is a Docker-first, self-hosted importer that pulls F
 
 It does not depend on Garmin Connect or Garmin cloud services.
 
+The project is currently developed and tested against a **Garmin Fenix 7 Pro**. Other Garmin devices with MTP support and a standard GARMIN directory layout may work but are untested.
+
 Offline means Garmin watch capture and local data ownership:
 
 - Your Garmin device can be used and synced without Garmin cloud services.
@@ -77,6 +79,7 @@ sudo udevadm control --reload-rules
 | `GARMIN_ENDURAIN_IMPORTER_UID` | `1000` | UID the importer runs as; must own host bind-mounted paths |
 | `GARMIN_ENDURAIN_IMPORTER_GID` | `1000` | GID the importer runs as |
 | `GARMIN_ENDURAIN_IMPORTER_RETENTION_DAYS` | *(empty)* | Optional replay retention window in days |
+| `GARMIN_ENDURAIN_IMPORTER_CPE_ENABLED` | `false` | Set to `true` to push fresh GPS assist data (CPE) to the device before each sync |
 | `ENDURAIN_URL` | *(empty)* | Endurain base URL; leave empty to disable upload |
 | `ENDURAIN_USERNAME` | *(empty)* | Endurain username |
 | `ENDURAIN_PASSWORD` | *(empty)* | Endurain password |
@@ -99,6 +102,16 @@ State files live under `/var/lib/garmin-endurain-importer`:
 - `endurain-upload-state.db`
 - `endurain-auth-state.json`
 - `archive/<device_serial>/...`
+
+## GPS assist data (CPE)
+
+Set `GARMIN_ENDURAIN_IMPORTER_CPE_ENABLED=true` to push fresh GPS assist data (Compact Predictive Ephemeris) to the device before each sync.
+
+When enabled, the importer downloads a current CPE bundle from the Garmin public endpoint and writes it to `RemoteSW/CPE.BIN` on the device. This can reduce GPS cold-start time after the watch has been offline for an extended period.
+
+The download is approximately 90 KB. A fresh copy is fetched on every sync cycle — there is no local cache. If the download fails, a warning is logged and the sync continues normally. The feature is opt-in and disabled by default.
+
+The CPE bundle targets the Sony CXD5603GF GNSS chip (GPS, GLONASS, Galileo, QZSS) and the `GARMIN/RemoteSW/CPE.BIN` path used by the Fenix 7 Pro. Other devices with the same chipset and directory layout should work but are untested.
 
 ## Runtime operations
 

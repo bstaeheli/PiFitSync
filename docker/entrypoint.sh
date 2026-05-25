@@ -34,6 +34,9 @@ DEVICE="${GARMIN_ENDURAIN_IMPORTER_DEVICE:-fenix7pro}"
 MOUNTPOINT="/media/${DEVICE}"
 mkdir -p "${MOUNTPOINT}"
 
+# ── Optional features ───────────────────────────────────────────────────────
+GARMIN_ENDURAIN_IMPORTER_CPE_ENABLED="${GARMIN_ENDURAIN_IMPORTER_CPE_ENABLED:-false}"
+
 # ── Stale mount cleanup (TASK-004 / GUD-003) ───────────────────────────────
 if mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
     echo "garmin-endurain-importer: cleaning stale FUSE mount at ${MOUNTPOINT}"
@@ -140,6 +143,26 @@ while true; do
         fusermount -u "${MOUNTPOINT}" 2>/dev/null || true
         sleep 5
         continue
+    fi
+
+    # ── CPE / GPS assist data push (TASK-017/019) ────────────────────────────
+    if [ "${GARMIN_ENDURAIN_IMPORTER_CPE_ENABLED}" = "true" ]; then
+        REMOTESW_DIR="${GARMIN_DIR}/RemoteSW"
+        mkdir -p "${REMOTESW_DIR}" || true
+        CPE_TMP=$(mktemp /tmp/cpe-XXXXXX.bin)
+        CPE_URL="https://api.gcs.garmin.com/ephemeris/cpe/sony/lle?coverage=WEEKS_2&constellations=GPS,GLONASS,GALILEO,QZSS"
+        if curl --fail --silent --show-error --max-time 30 -o "${CPE_TMP}" "${CPE_URL}" \
+                && [ -s "${CPE_TMP}" ]; then
+            if cp "${CPE_TMP}" "${REMOTESW_DIR}/CPE.BIN"; then
+                echo "garmin-endurain-importer: CPE.BIN written to ${REMOTESW_DIR}/CPE.BIN"
+            else
+                echo "garmin-endurain-importer: CPE write to device failed, skipping (sync continues)" >&2
+            fi
+            rm -f "${CPE_TMP}"
+        else
+            rm -f "${CPE_TMP}"
+            echo "garmin-endurain-importer: CPE download failed, skipping GPS assist data (sync continues)" >&2
+        fi
     fi
 
     # Build SCAN_DIRS array with Activity/ and Monitor/ directories
