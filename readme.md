@@ -12,8 +12,6 @@ Offline means Garmin watch capture and local data ownership:
 - FIT files are archived locally first.
 - Endurain uploads are optional and still require network access to your Endurain instance.
 
-![Hardware Setup](./hwsetup.jpg)
-
 ## Deployment model
 
 Docker is the supported deployment model. The container owns the USB detection loop, MTP mount, sync run, and unmount cycle. No host-side MTP tooling is required.
@@ -168,3 +166,7 @@ sudo rm -rf /usr/local/libexec/garmin-endurain-importer
 ## Maintainer actions outside the repo
 
 Repository-hosting and release metadata changes are tracked in [maintainer-rename-checklist.md](maintainer-rename-checklist.md).
+
+## Acknowledgment
+
+This project builds on the original PiFitSync work by Alex Harsanyi. The original upstream project is available on GitHub at <https://github.com/alex-hhh/PiFitSync>.
