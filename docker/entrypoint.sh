@@ -59,12 +59,12 @@ notify() {
     if [ -n "${APPRISE_INFO_URLS:-}" ]; then
         while IFS= read -r url; do
             [ -n "${url}" ] && urls+=("${url}")
-        done < <(printf '%s' "${APPRISE_INFO_URLS}" | tr ', ' '\n\n')
+        done < <(printf '%s\n' "${APPRISE_INFO_URLS}" | tr ', ' '\n\n')
     fi
     if [ "$tag" = "error" ] && [ -n "${APPRISE_ERROR_URLS:-}" ]; then
         while IFS= read -r url; do
             [ -n "${url}" ] && urls+=("${url}")
-        done < <(printf '%s' "${APPRISE_ERROR_URLS}" | tr ', ' '\n\n')
+        done < <(printf '%s\n' "${APPRISE_ERROR_URLS}" | tr ', ' '\n\n')
     fi
     [ ${#urls[@]} -eq 0 ] && return 0
     apprise -t "${title}" -b "${body}" "${urls[@]}" 2>&1 \
