@@ -1,5 +1,5 @@
 [Unit]
-Description=Refresh PiFitSync Endurain tokens daily
+Description=Refresh Garmin to Endurain Importer Endurain tokens daily
 
 [Timer]
 OnCalendar=daily

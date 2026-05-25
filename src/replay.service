@@ -1,12 +1,12 @@
 [Unit]
-Description=PiFitSync backlog replay to Endurain
+Description=Garmin to Endurain Importer backlog replay to Endurain
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-EnvironmentFile=-/etc/default/fit-sync
-ExecStart=/bin/bash -lc 'set -euo pipefail; exit_code=0; outcome=success; reason=replay-complete; replay_roots=(); if [[ -n "${FIT_SYNC_REPLAY_ROOTS:-}" ]]; then if [[ "${FIT_SYNC_REPLAY_ROOTS}" == *$'"'"'\n'"'"'* ]]; then while IFS= read -r replay_root; do [[ -n "$replay_root" ]] && replay_roots+=( "$replay_root" ); done <<< "${FIT_SYNC_REPLAY_ROOTS}"; else read -r -a replay_roots <<< "${FIT_SYNC_REPLAY_ROOTS}"; fi; fi; /usr/local/libexec/fit-sync/fit-sync-usb --replay "${replay_roots[@]}" || { exit_code=$?; outcome=failure; reason=replay-failed; }; if command -v apprise >/dev/null 2>&1; then info_urls=( ${APPRISE_INFO_URLS//,/ } ); error_urls=( ${APPRISE_ERROR_URLS//,/ } ); urls=( "${info_urls[@]}" ); if [[ "$outcome" == "failure" ]]; then urls+=( "${error_urls[@]}" ); fi; if [[ ${#urls[@]} -gt 0 ]]; then apprise -t "fit-sync replay ${outcome}" -b "job_type=replay outcome=${outcome} exit_code=${exit_code} reason=${reason}" "${urls[@]}" >/dev/null 2>&1 || true; fi; fi; exit ${exit_code}'
+EnvironmentFile=-/etc/default/garmin-endurain-importer
+ExecStart=/bin/bash -lc 'set -euo pipefail; exit_code=0; outcome=success; reason=replay-complete; replay_roots=(); if [[ -n "${GARMIN_ENDURAIN_IMPORTER_REPLAY_ROOTS:-}" ]]; then if [[ "${GARMIN_ENDURAIN_IMPORTER_REPLAY_ROOTS}" == *$'"'"'\n'"'"'* ]]; then while IFS= read -r replay_root; do [[ -n "$replay_root" ]] && replay_roots+=( "$replay_root" ); done <<< "${GARMIN_ENDURAIN_IMPORTER_REPLAY_ROOTS}"; else read -r -a replay_roots <<< "${GARMIN_ENDURAIN_IMPORTER_REPLAY_ROOTS}"; fi; fi; /usr/local/libexec/garmin-endurain-importer/garmin-endurain-importer --replay "${replay_roots[@]}" || { exit_code=$?; outcome=failure; reason=replay-failed; }; if command -v apprise >/dev/null 2>&1; then info_urls=( ${APPRISE_INFO_URLS//,/ } ); error_urls=( ${APPRISE_ERROR_URLS//,/ } ); urls=( "${info_urls[@]}" ); if [[ "$outcome" == "failure" ]]; then urls+=( "${error_urls[@]}" ); fi; if [[ ${#urls[@]} -gt 0 ]]; then apprise -t "garmin-endurain-importer replay ${outcome}" -b "job_type=replay outcome=${outcome} exit_code=${exit_code} reason=${reason}" "${urls[@]}" >/dev/null 2>&1 || true; fi; fi; exit ${exit_code}'
 
 [Install]
 WantedBy=multi-user.target

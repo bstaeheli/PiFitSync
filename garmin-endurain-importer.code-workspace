@@ -20,7 +20,7 @@
             "npm": true,
             "python": true,
             "./scripts/validate-plan-template.sh": true,
-            "/^make clean && make endurain-tests && \\./endurain-tests && make fit-sync-usb$/": {
+            "/^make clean && make endurain-tests && \\./endurain-tests && make garmin-endurain-importer$/": {
                 "approve": true,
                 "matchCommandLine": true
             }

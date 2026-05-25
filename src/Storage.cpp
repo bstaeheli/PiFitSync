@@ -19,7 +19,7 @@ namespace {
     std::string g_BaseDirectory;
 
     const char *g_KeyFileName = "auth_key.dat";
-    const char *g_AppName = "FitSync";
+    const char *g_AppName = "archive";
 
     std::map<unsigned, time_t> g_LastSuccessfulSync;
 

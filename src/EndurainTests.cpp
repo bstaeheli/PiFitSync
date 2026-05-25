@@ -72,7 +72,7 @@ class ScopedTempDir
 public:
     ScopedTempDir()
     {
-        char path_template[] = "/tmp/fit-sync-workflow-XXXXXX";
+        char path_template[] = "/tmp/garmin-endurain-importer-workflow-XXXXXX";
         char *created_path = mkdtemp(path_template);
         if (created_path == nullptr) {
             throw std::runtime_error("mkdtemp failed");
@@ -310,7 +310,7 @@ public:
 private:
     static std::string MakeTempFilePath(const std::string &suffix)
     {
-        char path_template[] = "/tmp/fit-sync-endurain-http-XXXXXX";
+        char path_template[] = "/tmp/garmin-endurain-importer-endurain-http-XXXXXX";
         int fd = ::mkstemp(path_template);
         if (fd < 0) {
             throw std::runtime_error("mkstemp failed");
@@ -818,22 +818,22 @@ void TestLoadDefaultEndurainConfigDisabledWhenNoEnvVars()
 void TestParseFitSyncCommandLineSupportsLongOptionsAndModes()
 {
     const FitSyncCommandLineOptions replay_options = ParseFitSyncCommandLine({
-        "fit-sync-usb",
+        "garmin-endurain-importer",
         "--pid-file",
-        "/tmp/fit-sync.pid",
+        "/tmp/garmin-endurain-importer.pid",
         "--all-files",
         "--replay",
         "/archive"
     });
 
     Assert(replay_options.mode == FitSyncRunMode::Replay, "--replay should select replay mode");
-    Assert(replay_options.pid_file == "/tmp/fit-sync.pid", "--pid-file should set pid file");
+    Assert(replay_options.pid_file == "/tmp/garmin-endurain-importer.pid", "--pid-file should set pid file");
     Assert(replay_options.all_files, "--all-files should be parsed");
     Assert(replay_options.directories.size() == 1, "replay mode should keep explicit archive roots");
     Assert(replay_options.directories[0] == "/archive", "replay directory mismatch");
 
     const FitSyncCommandLineOptions refresh_options = ParseFitSyncCommandLine({
-        "fit-sync-usb",
+        "garmin-endurain-importer",
         "--refresh"
     });
 
@@ -844,7 +844,7 @@ void TestParseFitSyncCommandLineSupportsLongOptionsAndModes()
 void TestParseFitSyncCommandLineHelpTakesPrecedence()
 {
     const FitSyncCommandLineOptions options = ParseFitSyncCommandLine({
-        "fit-sync-usb",
+        "garmin-endurain-importer",
         "--help",
         "--refresh",
         "--daemon",
@@ -856,12 +856,14 @@ void TestParseFitSyncCommandLineHelpTakesPrecedence()
 
 void TestBuildFitSyncHelpTextDocumentsUnifiedModes()
 {
-    const std::string help = BuildFitSyncHelpText("fit-sync-usb");
+    const std::string help = BuildFitSyncHelpText("garmin-endurain-importer");
 
     Assert(help.find("--replay") != std::string::npos, "help must document replay mode");
     Assert(help.find("--refresh") != std::string::npos, "help must document refresh mode");
     Assert(help.find("--endurain-login") != std::string::npos, "help must document bootstrap mode");
     Assert(help.find("--help") != std::string::npos, "help must document --help");
+    Assert(help.find("/run/garmin-endurain-importer/garmin-endurain-importer.pid") != std::string::npos,
+        "help must document the renamed default pid path");
 }
 
 void TestDefaultSystemPathContractIgnoresHomeDirectory()
@@ -869,11 +871,11 @@ void TestDefaultSystemPathContractIgnoresHomeDirectory()
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
 
-    Assert(GetUserDataDir() == "/var/lib/fit-sync",
+    Assert(GetUserDataDir() == "/var/lib/garmin-endurain-importer",
         "default durable state root should not come from HOME");
-    Assert(GetDefaultEndurainStateDbPath() == "/var/lib/fit-sync/endurain-upload-state.db",
+    Assert(GetDefaultEndurainStateDbPath() == "/var/lib/garmin-endurain-importer/endurain-upload-state.db",
         "default Endurain upload-state path mismatch");
-    Assert(GetDefaultEndurainAuthStatePath() == "/var/lib/fit-sync/endurain-auth-state.json",
+    Assert(GetDefaultEndurainAuthStatePath() == "/var/lib/garmin-endurain-importer/endurain-auth-state.json",
         "default Endurain auth-state path mismatch");
 }
 
@@ -881,9 +883,9 @@ void TestStoragePathHonorsExplicitStateRootOverride()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path() + "/home");
-    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
+    ScopedEnvVar state_root_env("GARMIN_ENDURAIN_IMPORTER_STATE_ROOT", temp_dir.Path() + "/var/lib/garmin-endurain-importer");
 
-    const std::string expected_base = temp_dir.Path() + "/var/lib/fit-sync/FitSync";
+    const std::string expected_base = temp_dir.Path() + "/var/lib/garmin-endurain-importer/archive";
     Assert(GetBaseStoragePath() == expected_base,
         "archive root should honor explicit state-root override");
 }
@@ -990,7 +992,7 @@ void TestProcessParsedFitFileCopiesActivityAndMonitoringByDefault()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
-    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
+    ScopedEnvVar state_root_env("GARMIN_ENDURAIN_IMPORTER_STATE_ROOT", temp_dir.Path() + "/var/lib/garmin-endurain-importer");
     const Buffer fit_file = {0x01, 0x02, 0x03};
 
     const fit::FitFileId activity_fid = MakeFitFileId(111u, FST_ACTIVITY, 1700000000u);
@@ -1013,7 +1015,7 @@ void TestProcessParsedFitFileSkipsMonitoringUploadAndPreservesActivityUpload()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
-    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
+    ScopedEnvVar state_root_env("GARMIN_ENDURAIN_IMPORTER_STATE_ROOT", temp_dir.Path() + "/var/lib/garmin-endurain-importer");
     const Buffer fit_file = {0x0A, 0x0B, 0x0C};
     FakeUploadRuntime runtime;
     EndurainUploadWorkflow workflow(runtime.MakeCallbacks());
@@ -1040,7 +1042,7 @@ void TestProcessParsedFitFileDisabledEndurainStillCopiesMonitoring()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
-    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
+    ScopedEnvVar state_root_env("GARMIN_ENDURAIN_IMPORTER_STATE_ROOT", temp_dir.Path() + "/var/lib/garmin-endurain-importer");
     const Buffer fit_file = {0x10, 0x20};
     FakeUploadRuntime runtime;
     EndurainUploadWorkflow workflow(runtime.MakeCallbacks());
@@ -1072,7 +1074,7 @@ void TestUploadWorkflowAuthFailureDoesNotBlockLaterCopies()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
-    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
+    ScopedEnvVar state_root_env("GARMIN_ENDURAIN_IMPORTER_STATE_ROOT", temp_dir.Path() + "/var/lib/garmin-endurain-importer");
     const Buffer fit_file = {0x21, 0x22, 0x23};
     FakeUploadRuntime runtime;
     runtime.fail_authenticate = true;
@@ -1159,7 +1161,7 @@ void TestMonitoringCopySkipsEndurainUploadAfterPhase1Fix()
 {
     ScopedTempDir temp_dir;
     ScopedEnvVar home_env("HOME", temp_dir.Path());
-    ScopedEnvVar state_root_env("FIT_SYNC_STATE_ROOT", temp_dir.Path() + "/var/lib/fit-sync");
+    ScopedEnvVar state_root_env("GARMIN_ENDURAIN_IMPORTER_STATE_ROOT", temp_dir.Path() + "/var/lib/garmin-endurain-importer");
     const std::string file_name = "MONITOR_HTTP.FIT";
     ScopedStubHttpServer server(file_name);
 

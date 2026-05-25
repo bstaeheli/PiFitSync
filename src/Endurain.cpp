@@ -92,7 +92,7 @@ std::string GetEnvValueOrDefault(const char *name, const char *default_value)
 
 std::string GetDefaultStateRoot()
 {
-    return GetEnvValueOrDefault("FIT_SYNC_STATE_ROOT", "/var/lib/fit-sync");
+    return GetEnvValueOrDefault("GARMIN_ENDURAIN_IMPORTER_STATE_ROOT", "/var/lib/garmin-endurain-importer");
 }
 
 std::string JoinPath(const std::string &base, const std::string &child)
@@ -1085,7 +1085,7 @@ EndurainStartupAuthResult TryRefreshEndurainSession(const EndurainClient &client
     }
     catch (const std::exception &e) {
         result.password_login_allowed = false;
-        result.message = std::string("Endurain refresh token failed; run fit-sync-usb --endurain-login to re-bootstrap. Password login is disabled for this unattended run: ") + e.what();
+        result.message = std::string("Endurain refresh token failed; run garmin-endurain-importer --endurain-login to re-bootstrap. Password login is disabled for this unattended run: ") + e.what();
         return result;
     }
 }

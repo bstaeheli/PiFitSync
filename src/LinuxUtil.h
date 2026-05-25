@@ -43,7 +43,7 @@ namespace FitSync
 
     void RemoveFile(const std::string &file_name);
 
-    /** Return the base path where PiFitSync durable state is stored.  The
+    /** Return the base path where Garmin to Endurain Importer durable state is stored.  The
      * default contract uses a system-owned path rather than a user home.
      */
     std::string GetUserDataDir();

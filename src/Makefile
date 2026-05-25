@@ -1,6 +1,6 @@
-# PiFitSync build and optional headless service assets
+# Garmin to Endurain Importer build and optional headless service assets
 #
-# This Makefile builds the fit-sync-usb binary, its test suite, and optional
+# This Makefile builds the garmin-endurain-importer binary, its test suite, and optional
 # systemd service/timer assets for replay and refresh operations.
 
 CURL_CFLAGS=$(shell pkg-config --cflags libcurl 2>/dev/null)
@@ -38,7 +38,7 @@ ENDURAIN_LIBS=$(CURL_LIBS) $(JSONCPP_LIBS) $(SQLITE_LIBS)
 
 #### build rules below
 
-# Common sources needed by fit-sync-usb.  The Ant*.h headers are kept
+# Common sources needed by garmin-endurain-importer.  The Ant*.h headers are kept
 # because Storage.h uses the AntfsFileSubType enum from AntMessage.h,
 # but the ANT protocol implementation (.cpp) files are no longer compiled
 # — they were only required by the removed fit-sync-ant binary.
@@ -48,7 +48,7 @@ COMMON_OBJS=$(COMMON_SOURCES:.cpp=.o)
 HEADLESS_SOURCES=HeadlessOperations.cpp
 HEADLESS_OBJS=$(HEADLESS_SOURCES:.cpp=.o)
 
-USB_SOURCES=fit-sync-usb.cpp
+USB_SOURCES=garmin-endurain-importer.cpp
 USB_OBJS=$(USB_SOURCES:.cpp=.o)
 
 USB_WORKFLOW_SOURCES=UsbSyncWorkflow.cpp
@@ -63,12 +63,15 @@ ENDURAIN_TEST_OBJS=$(ENDURAIN_TEST_SOURCES:.cpp=.o)
 ENDURAIN_TEST_SUPPORT_SOURCES=LinuxUtil.cpp Storage.cpp FitFile.cpp
 ENDURAIN_TEST_SUPPORT_OBJS=$(ENDURAIN_TEST_SUPPORT_SOURCES:.cpp=.o)
 
-all : fit-sync-usb
+PROGRAM_NAME=garmin-endurain-importer
+PROGRAM_BINDIR=/usr/local/libexec/$(PROGRAM_NAME)
+
+all : $(PROGRAM_NAME)
 
 test: endurain-tests
 	@./endurain-tests
 
-fit-sync-usb : $(COMMON_OBJS) $(HEADLESS_OBJS) $(USB_OBJS) $(USB_WORKFLOW_OBJS) $(ENDURAIN_OBJS)
+$(PROGRAM_NAME) : $(COMMON_OBJS) $(HEADLESS_OBJS) $(USB_OBJS) $(USB_WORKFLOW_OBJS) $(ENDURAIN_OBJS)
 	@echo "Creating $@ ..."
 	@$(CXX) -o $@ $^ $(LDFLAGS) $(ENDURAIN_LIBS)
 
@@ -77,7 +80,7 @@ endurain-tests : $(ENDURAIN_OBJS) $(HEADLESS_OBJS) $(USB_WORKFLOW_OBJS) $(ENDURA
 	@$(CXX) -o $@ $^ $(LDFLAGS) $(ENDURAIN_LIBS)
 
 clean:
-	-rm -f *.o *.d fit-sync-usb endurain-tests
+	-rm -f *.o *.d $(PROGRAM_NAME) endurain-tests
 
 -include $(wildcard *.d)
 
@@ -85,13 +88,9 @@ clean:
 	@echo "Compiling $@ ..."
 	@$(CXX) -c -MMD -MP $(CXXFLAGS) $*.cpp -o $*.o
 
-# Rule for test_fit_sync_usb
-test_fit_sync_usb: test_fit_sync_usb.cpp $(COMMON_OBJS)
-	$(CXX) $(CXXFLAGS) -lgtest -lgtest_main -pthread -o $@ $^ $(ENDURAIN_LIBS) $(LDFLAGS)
-
-install-systemd: fit-sync-usb replay.service refresh.service
-	install -d $(DESTDIR)/usr/local/libexec/fit-sync
-	install -m 0755 fit-sync-usb $(DESTDIR)/usr/local/libexec/fit-sync/fit-sync-usb
+install-systemd: $(PROGRAM_NAME) replay.service refresh.service
+	install -d $(DESTDIR)$(PROGRAM_BINDIR)
+	install -m 0755 $(PROGRAM_NAME) $(DESTDIR)$(PROGRAM_BINDIR)/$(PROGRAM_NAME)
 	install -d $(DESTDIR)/etc/systemd/system
 	install -m 0644 replay.service $(DESTDIR)/etc/systemd/system/replay.service
 	install -m 0644 replay.timer $(DESTDIR)/etc/systemd/system/replay.timer
@@ -99,7 +98,7 @@ install-systemd: fit-sync-usb replay.service refresh.service
 	install -m 0644 refresh.timer $(DESTDIR)/etc/systemd/system/refresh.timer
 
 replay.service: replay.service.in
-	sed 's|@BINDIR@|/usr/local/libexec/fit-sync|g' $< > $@
+	sed 's|@BINDIR@|$(PROGRAM_BINDIR)|g' $< > $@
 
 refresh.service: refresh.service.in
-	sed 's|@BINDIR@|/usr/local/libexec/fit-sync|g' $< > $@
+	sed 's|@BINDIR@|$(PROGRAM_BINDIR)|g' $< > $@

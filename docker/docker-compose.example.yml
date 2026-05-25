@@ -1,4 +1,4 @@
-# PiFitSync — Docker Compose template
+# Garmin to Endurain Importer — Docker Compose template
 #
 # Copy this file to docker-compose.yml and adjust as needed:
 #   cp docker-compose.example.yml docker-compose.yml
@@ -10,12 +10,12 @@
 # create them before the first start with correct ownership — see below):
 #
 #   docker/data/
-#     fit-sync/lib/   →  /var/lib/fit-sync  (FIT archive + Endurain state DB)
+#     garmin-endurain-importer/lib/   →  /var/lib/garmin-endurain-importer  (archive + Endurain state DB)
 #
 # First-run setup (replace 1000 with your chosen UID/GID):
 #
-#   mkdir -p docker/data/fit-sync/lib
-#   sudo chown -R 1000:1000 docker/data/fit-sync/
+#   mkdir -p docker/data/garmin-endurain-importer/lib
+#   sudo chown -R 1000:1000 docker/data/garmin-endurain-importer/
 #
 # Start / stop:
 #
@@ -24,28 +24,28 @@
 #
 # Health check:
 #
-#   docker inspect --format='{{.State.Health.Status}}' fit-sync
+#   docker inspect --format='{{.State.Health.Status}}' garmin-endurain-importer
 
 services:
-  fit-sync:
+  garmin-endurain-importer:
     build:
       context: ..
       dockerfile: Dockerfile
-    image: fit-sync:latest
-    container_name: fit-sync
+    image: garmin-endurain-importer:latest
+    container_name: garmin-endurain-importer
     restart: unless-stopped
     privileged: true                  # required for FUSE (jmtpfs) and USB device access
 
     # DNS — set to your local DNS server if Docker's embedded resolver
     # does not forward queries correctly (common on bridge networks).
     dns:
-      - ${FIT_SYNC_DNS:-8.8.8.8}
+      - ${GARMIN_ENDURAIN_IMPORTER_DNS:-8.8.8.8}
 
     environment:
-      FIT_SYNC_DEVICE: "${FIT_SYNC_DEVICE:-fenix7pro}"    # device label → mountpoint /media/<device>
-      FIT_SYNC_UID: "${FIT_SYNC_UID:-1000}"               # UID that owns data/fit-sync/ on the host
-      FIT_SYNC_GID: "${FIT_SYNC_GID:-1000}"               # GID that owns data/fit-sync/ on the host
-      FIT_SYNC_RETENTION_DAYS: "${FIT_SYNC_RETENTION_DAYS:-}"  # optional: delete replayed local files after confirmed upload + N days
+      GARMIN_ENDURAIN_IMPORTER_DEVICE: "${GARMIN_ENDURAIN_IMPORTER_DEVICE:-fenix7pro}"
+      GARMIN_ENDURAIN_IMPORTER_UID: "${GARMIN_ENDURAIN_IMPORTER_UID:-1000}"
+      GARMIN_ENDURAIN_IMPORTER_GID: "${GARMIN_ENDURAIN_IMPORTER_GID:-1000}"
+      GARMIN_ENDURAIN_IMPORTER_RETENTION_DAYS: "${GARMIN_ENDURAIN_IMPORTER_RETENTION_DAYS:-}"
       # ── Endurain upload ──
       ENDURAIN_URL: "${ENDURAIN_URL:-}"                   # required: https://endurain.example (leave empty to disable)
       ENDURAIN_USERNAME: "${ENDURAIN_USERNAME:-}"         # required when ENDURAIN_URL is set
@@ -70,8 +70,8 @@ services:
 
       # FIT file archive + Endurain state DB (writable).
       - type: bind
-        source: ./data/fit-sync/lib
-        target: /var/lib/fit-sync
+        source: ./data/garmin-endurain-importer/lib
+        target: /var/lib/garmin-endurain-importer
 
     # Uncomment and set if ENDURAIN_URL host is not resolvable via DNS:
     # extra_hosts:

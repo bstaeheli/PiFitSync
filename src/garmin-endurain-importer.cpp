@@ -33,7 +33,7 @@ using namespace FitSync;
     note that /run is on a tmpfs on raspberrypi
 
  */
-std::string g_PidFile = "/run/fit-sync/fit-sync-usb.pid";
+std::string g_PidFile = "/run/garmin-endurain-importer/garmin-endurain-importer.pid";
 
 bool g_DaemonMode = false;
 
@@ -89,7 +89,7 @@ void LogError(const std::string &message)
 
 std::time_t GetReplayRetentionSeconds()
 {
-    const char *days_value = std::getenv("FIT_SYNC_RETENTION_DAYS");
+    const char *days_value = std::getenv("GARMIN_ENDURAIN_IMPORTER_RETENTION_DAYS");
     if (days_value == nullptr || days_value[0] == '\0') {
         return 0;
     }
@@ -147,7 +147,7 @@ struct EndurainRunState {
         callbacks.authenticate = [this]() {
             EndurainAuthResult result = client->Authenticate();
             if (result.mfa_required) {
-                throw std::runtime_error("Endurain account requires MFA; run fit-sync-usb --endurain-login to bootstrap");
+                throw std::runtime_error("Endurain account requires MFA; run garmin-endurain-importer --endurain-login to bootstrap");
             }
             if (!result.refresh_token.empty()) {
                 EndurainAuthState state;
@@ -445,7 +445,7 @@ int main(int argc, char **argv)
     }
 
     if (options.show_help) {
-        std::cout << BuildFitSyncHelpText(args.empty() ? "fit-sync-usb" : args.front());
+        std::cout << BuildFitSyncHelpText(args.empty() ? "garmin-endurain-importer" : args.front());
         return 0;
     }
 
@@ -480,7 +480,7 @@ int main(int argc, char **argv)
             if (r != 0) {
                 throw UnixException("daemon", errno);
             }
-            openlog("fit-sync", 0, LOG_USER);
+            openlog("garmin-endurain-importer", 0, LOG_USER);
             syslog(LOG_NOTICE, "started up, will process %s", daemon_dir.c_str());
         }
         catch (const std::exception &e) {

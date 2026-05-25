@@ -98,7 +98,7 @@ std::string BuildFitSyncHelpText(const std::string &program_name)
     std::ostringstream help;
     help
         << "NAME\n"
-        << "  " << program_name << " - sync Garmin FIT files to local storage and Endurain\n\n"
+        << "  " << program_name << " - Garmin to Endurain Importer\n\n"
         << "SYNOPSIS\n"
         << "  " << program_name << " [OPTIONS] DIR [DIR ...]\n"
         << "  " << program_name << " --replay [ARCHIVE_DIR ...]\n"
@@ -114,11 +114,11 @@ std::string BuildFitSyncHelpText(const std::string &program_name)
         << "  -h, --help              Print this help text and exit successfully.\n"
         << "  -d, --daemon            Run the default sync mode as a daemon.\n"
         << "  -a, --all-files         Copy all FIT file types, not only Activity and Monitoring.\n"
-        << "  -p, --pid-file PATH     PID lock path (default: /run/fit-sync/fit-sync-usb.pid).\n\n"
+        << "  -p, --pid-file PATH     PID lock path (default: /run/garmin-endurain-importer/garmin-endurain-importer.pid).\n\n"
         << "EXAMPLES\n"
         << "  " << program_name << " /media/watch/Internal\\ Storage/GARMIN/Activity\n"
         << "  " << program_name << " --replay\n"
-        << "  " << program_name << " --replay /var/lib/fit-sync/FitSync\n"
+        << "  " << program_name << " --replay /var/lib/garmin-endurain-importer/archive\n"
         << "  " << program_name << " --refresh\n"
         << "  " << program_name << " --endurain-login\n\n"
         << "EXIT STATUS\n"

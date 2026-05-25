@@ -1,5 +1,5 @@
 [Unit]
-Description=Run PiFitSync backlog replay periodically
+Description=Run Garmin to Endurain Importer backlog replay periodically
 
 [Timer]
 OnCalendar=hourly

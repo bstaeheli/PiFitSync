@@ -128,11 +128,11 @@ namespace FitSync
 
     std::string GetUserDataDir()
     {
-        const char *state_root = getenv("FIT_SYNC_STATE_ROOT");
+        const char *state_root = getenv("GARMIN_ENDURAIN_IMPORTER_STATE_ROOT");
         if (state_root != nullptr && state_root[0] != '\0') {
             return std::string(state_root);
         }
-        return "/var/lib/fit-sync";
+        return "/var/lib/garmin-endurain-importer";
     }
 
     bool AquirePidLock(const char *pid_file_name)

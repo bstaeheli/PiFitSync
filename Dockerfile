@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /build
 COPY src/ ./
-RUN make fit-sync-usb
+RUN make garmin-endurain-importer
 
 # ── Stage 2: runtime ────────────────────────────────────────────────────────
 FROM debian:trixie-slim
@@ -30,11 +30,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && pip3 install --no-cache-dir --break-system-packages apprise==1.9.9 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /build/fit-sync-usb /usr/local/libexec/fit-sync/fit-sync-usb
+COPY --from=builder /build/garmin-endurain-importer /usr/local/libexec/garmin-endurain-importer/garmin-endurain-importer
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
 HEALTHCHECK --interval=60s --timeout=10s --start-period=30s --retries=3 \
-  CMD test "$(( $(date +%s) - $(stat -c %Y /run/fit-sync/loop-alive 2>/dev/null || echo 0) ))" -lt 90
+  CMD test "$(( $(date +%s) - $(stat -c %Y /run/garmin-endurain-importer/loop-alive 2>/dev/null || echo 0) ))" -lt 90
 
 ENTRYPOINT ["/entrypoint.sh"]

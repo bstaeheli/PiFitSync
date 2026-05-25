@@ -18,7 +18,7 @@ struct FitSyncCommandLineOptions
     bool show_help = false;
     bool daemon_mode = false;
     bool all_files = false;
-    std::string pid_file = "/run/fit-sync/fit-sync-usb.pid";
+    std::string pid_file = "/run/garmin-endurain-importer/garmin-endurain-importer.pid";
     std::vector<std::string> directories;
 };
 
