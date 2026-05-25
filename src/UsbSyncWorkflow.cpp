@@ -4,7 +4,6 @@
 #include <fcntl.h>
 #include <iomanip>
 #include <sstream>
-#include <sstream>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <utime.h>
@@ -129,7 +128,7 @@ void EndurainUploadWorkflow::UploadAfterCopy(
         return;
     }
 
-    auto type_name = FileTypeName(static_cast<AntfsFileSubType>(fid.Type.value));
+    auto type_name = FileTypeName(static_cast<FitFileSubType>(fid.Type.value));
 
     try {
         if (m_Callbacks.upload_file) {
@@ -193,12 +192,12 @@ void EndurainUploadWorkflow::UploadAfterCopy(
     release_lock();
 }
 
-bool ShouldCopyFitFile(AntfsFileSubType file_type, bool all_files)
+bool ShouldCopyFitFile(FitFileSubType file_type, bool all_files)
 {
     return all_files || file_type == FST_ACTIVITY || IsMonitoringFileType(file_type);
 }
 
-bool ShouldArchiveWithoutEndurainPostProcessing(AntfsFileSubType file_type)
+bool ShouldArchiveWithoutEndurainPostProcessing(FitFileSubType file_type)
 {
     return IsMonitoringFileType(file_type);
 }
@@ -210,7 +209,7 @@ bool ProcessParsedFitFile(
     bool all_files,
     EndurainUploadWorkflow *upload_workflow)
 {
-    const auto file_type = static_cast<AntfsFileSubType>(fid.Type.value);
+    const auto file_type = static_cast<FitFileSubType>(fid.Type.value);
     if (!ShouldCopyFitFile(file_type, all_files)) {
         return false;
     }

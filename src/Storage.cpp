@@ -1,7 +1,7 @@
 
 #define _CRT_SECURE_NO_WARNINGS
 
-#include "AntMessage.h"
+#include "FitTypes.h"
 #include "Storage.h"
 
 #include <string>
@@ -25,9 +25,9 @@ namespace {
 
     // Map an FIT file type to a directory where we store it.
     struct FileTypeMap {
-        AntfsFileSubType m_Type;
+        FitFileSubType m_Type;
         const char *m_Name;
-    } g_AntDirectory[] = {
+    } g_FileTypeDirectory[] = {
         { FST_DEVICE, "." },
         { FST_SETTING, "Settings" },
         { FST_SPORT, "Sports" },
@@ -45,8 +45,8 @@ namespace {
         { FST_MONITORING_DAILY, "Monitoring" },
         { FST_MONITORING_B, "Monitoring" } };
 
-    const int g_NumAntDirectoryEntries = 
-        sizeof(g_AntDirectory) / sizeof (g_AntDirectory[0]);
+    const int g_NumFileTypeEntries = 
+        sizeof(g_FileTypeDirectory) / sizeof (g_FileTypeDirectory[0]);
 
     void Init()
     {
@@ -63,11 +63,11 @@ namespace {
         return fn.str();
     }
 
-    const char* GetDirForFileType(AntfsFileSubType t)
+    const char* GetDirForFileType(FitFileSubType t)
     {
-        for (int i = 0; i < g_NumAntDirectoryEntries; i++) {
-            if (t == g_AntDirectory[i].m_Type)
-                return g_AntDirectory[i].m_Name;
+        for (int i = 0; i < g_NumFileTypeEntries; i++) {
+            if (t == g_FileTypeDirectory[i].m_Type)
+                return g_FileTypeDirectory[i].m_Name;
         }
         return "Unknown";
     }
@@ -93,7 +93,7 @@ namespace FitSync
         return path;
     }
 
-    std::string GetFileStoragePath(unsigned device_serial, AntfsFileSubType t)
+    std::string GetFileStoragePath(unsigned device_serial, FitFileSubType t)
     {
         Init();
         std::ostringstream p;

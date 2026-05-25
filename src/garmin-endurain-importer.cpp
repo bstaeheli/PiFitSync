@@ -26,13 +26,6 @@
 
 using namespace FitSync;
 
-/** NOTE: for this to work, we need to add the following to /etc/rc.local
-    mkdir /run/antfs-tool
-    chown pi /run/antfs-tool
-
-    note that /run is on a tmpfs on raspberrypi
-
- */
 std::string g_PidFile = "/run/garmin-endurain-importer/garmin-endurain-importer.pid";
 
 bool g_DaemonMode = false;
@@ -259,7 +252,7 @@ void ProcessFitFile(const std::string &path)
         ReadData(path, fit_file);
         fit::FitFileId fid;
         GetFitFileId(fit_file, fid);
-        auto file_type = static_cast<AntfsFileSubType>(fid.Type.value);
+        auto file_type = static_cast<FitFileSubType>(fid.Type.value);
         const std::string content_hash = ComputeContentHash(fit_file);
         EndurainUploadWorkflow *upload_workflow = nullptr;
         if (g_EndurainRunState && g_EndurainRunState->store) {

@@ -1,5 +1,7 @@
 Garmin to Endurain Importer is a Docker-first, local-first importer that pulls FIT files from a Garmin device into local storage under the operator's control and optionally uploads supported data into Endurain.
 
+The project is currently developed and tested against a Garmin Fenix 7 Pro. Other Garmin devices with MTP support and a standard GARMIN directory layout may work but are untested.
+
 # Deployment model
 
 Docker is the supported deployment method. The repository ships a multi-stage `Dockerfile`, Compose definitions for the long-running device-sync daemon, and reference oneshot systemd assets for replay and refresh around the same renamed binary.
@@ -54,7 +56,16 @@ The `Makefile` builds two primary targets:
 - `garmin-endurain-importer`
 - `endurain-tests`
 
-The ANT protocol header `AntMessage.h` is still retained because `Storage.h` uses the `AntfsFileSubType` enum it defines, even though the old ANT runtime binary is no longer built.
+# GPS assist data (CPE)
+
+When `GARMIN_ENDURAIN_IMPORTER_CPE_ENABLED=true`, the daemon pushes fresh Compact Predictive Ephemeris data to the device before each sync run:
+
+1. After MTP mount and GARMIN directory detection, before invoking the importer binary.
+2. Download a current CPE bundle (~90 KB) from the Garmin public API (`api.gcs.garmin.com`).
+3. Write the file to `GARMIN/RemoteSW/CPE.BIN` on the device.
+4. On failure, log a warning and continue — CPE never blocks the sync loop.
+
+The CPE bundle covers GPS, GLONASS, Galileo, and QZSS constellations for the Sony CXD5603GF GNSS chip in the Fenix 7 Pro. A fresh copy is fetched every cycle; no local cache is maintained.
 
 # Planned extension points
 

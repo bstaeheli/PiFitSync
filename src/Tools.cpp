@@ -99,5 +99,5 @@ void PutTimestamp(std::ostream &o)
 }
 
 
-};                                      // end namespace AntfsTool
+};                                      // end namespace FitSync
 

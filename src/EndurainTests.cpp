@@ -196,7 +196,7 @@ struct FakeUploadRuntime
     }
 };
 
-fit::FitFileId MakeFitFileId(unsigned device_serial, AntfsFileSubType file_type, std::uint32_t timestamp)
+fit::FitFileId MakeFitFileId(unsigned device_serial, FitFileSubType file_type, std::uint32_t timestamp)
 {
     fit::FitFileId fid;
     fid.SerialNumber.value = device_serial;
@@ -205,7 +205,7 @@ fit::FitFileId MakeFitFileId(unsigned device_serial, AntfsFileSubType file_type,
     return fid;
 }
 
-std::string BuildStoredFilePath(const fit::FitFileId &fid, AntfsFileSubType file_type, const std::string &source_path)
+std::string BuildStoredFilePath(const fit::FitFileId &fid, FitFileSubType file_type, const std::string &source_path)
 {
     std::ostringstream target;
     target << GetFileStoragePath(fid.SerialNumber, file_type) << "/" << BaseName(source_path);

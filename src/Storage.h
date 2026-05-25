@@ -1,23 +1,23 @@
 #pragma once
 
-#include "AntMessage.h"
+#include "FitTypes.h"
 #include "LinuxUtil.h"                  // for the Buffer definition
 
 namespace FitSync
 {
-    inline bool IsMonitoringFileType(AntfsFileSubType t)
+    inline bool IsMonitoringFileType(FitFileSubType t)
     {
         return t == FST_MONITORING_A
             || t == FST_MONITORING_DAILY
             || t == FST_MONITORING_B;
     }
 
-    inline bool IsEndurainUploadEligible(AntfsFileSubType t)
+    inline bool IsEndurainUploadEligible(FitFileSubType t)
     {
         return t == FST_ACTIVITY;
     }
 
-    inline const char *FileTypeName(AntfsFileSubType t)
+    inline const char *FileTypeName(FitFileSubType t)
     {
         switch (t) {
         case FST_ACTIVITY:         return "Activity";
@@ -35,7 +35,7 @@ namespace FitSync
 
     std::string GetBaseStoragePath();
     std::string GetDeviceStoragePath(unsigned device_serial);
-    std::string GetFileStoragePath(unsigned device_serial, AntfsFileSubType t);
+    std::string GetFileStoragePath(unsigned device_serial, FitFileSubType t);
 
     void PutKey (unsigned device_serial, const Buffer &key);
     Buffer GetKey(unsigned device_serial);

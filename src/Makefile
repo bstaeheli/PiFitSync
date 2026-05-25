@@ -38,10 +38,7 @@ ENDURAIN_LIBS=$(CURL_LIBS) $(JSONCPP_LIBS) $(SQLITE_LIBS)
 
 #### build rules below
 
-# Common sources needed by garmin-endurain-importer.  The Ant*.h headers are kept
-# because Storage.h uses the AntfsFileSubType enum from AntMessage.h,
-# but the ANT protocol implementation (.cpp) files are no longer compiled
-# — they were only required by the removed fit-sync-ant binary.
+# Common sources needed by garmin-endurain-importer.
 COMMON_SOURCES=LinuxUtil.cpp Storage.cpp Tools.cpp FitFile.cpp
 COMMON_OBJS=$(COMMON_SOURCES:.cpp=.o)
 
